@@ -1,0 +1,5 @@
+{
+  "name": "Gerador de Carrosséis de Podcast",
+  "description": "Uma aplicação para gerar prints nítidos em 4:5 a partir de um arquivo de vídeo para carrosséis de podcast no Instagram.",
+  "requestFramePermissions": []
+}

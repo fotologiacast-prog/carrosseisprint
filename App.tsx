@@ -1,0 +1,675 @@
+import React, { useState, useRef, useCallback } from 'react';
+import type { GeneratedImage, Carousel } from './types';
+import { FileUploader } from './components/FileUploader';
+import { ImageCard } from './components/ImageCard';
+import { Button } from './components/Button';
+import { Loader } from './components/Loader';
+import { AddCoverCard } from './components/AddCoverCard';
+import { QuickFrameSearchModal } from './components/QuickFrameSearchModal';
+import JSZip from 'jszip';
+
+type CapturedFrame = {
+    dataUrl: string;
+    duration: number;
+    timestamp: number;
+};
+
+type SplitHalf = 'top' | 'bottom';
+
+const DEFAULT_TEXT_COLOR = '#ffd84d';
+
+const App: React.FC = () => {
+    const [topVideoFile, setTopVideoFile] = useState<File | null>(null);
+    const [bottomVideoFile, setBottomVideoFile] = useState<File | null>(null);
+    const [isProcessing, setIsProcessing] = useState<boolean>(false);
+
+    // Suporte a múltiplos carrosséis
+    const [carousels, setCarousels] = useState<Carousel[]>([
+        { id: 'default', name: 'Carrossel 1', images: [] }
+    ]);
+    const [activeCarouselId, setActiveCarouselId] = useState<string>('default');
+    const [selectedCarouselId, setSelectedCarouselId] = useState<string | null>(null);
+
+    const [error, setError] = useState<string | null>(null);
+    const [regeneratingTarget, setRegeneratingTarget] = useState<{ id: string; half: SplitHalf } | null>(null);
+    const [activeSearchTarget, setActiveSearchTarget] = useState<{ id: string; half: SplitHalf } | null>(null);
+    const [isZipping, setIsZipping] = useState<boolean>(false);
+    const [isAddingCover, setIsAddingCover] = useState<boolean>(false);
+
+    const topVideoRef = useRef<HTMLVideoElement>(null);
+    const bottomVideoRef = useRef<HTMLVideoElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+
+    // Carrossel ativo e imagens derivadas
+    const activeCarousel = carousels.find(c => c.id === activeCarouselId) || carousels[0];
+    const generatedImages = activeCarousel.images;
+
+    // Setter compatível para as imagens do carrossel ativo
+    const setGeneratedImages = useCallback((
+        newImagesOrFn: GeneratedImage[] | ((prev: GeneratedImage[]) => GeneratedImage[])
+    ) => {
+        setCarousels(prevCarousels => prevCarousels.map(c => {
+            if (c.id === activeCarouselId) {
+                const nextImages = typeof newImagesOrFn === 'function' 
+                    ? newImagesOrFn(c.images) 
+                    : newImagesOrFn;
+                return { ...c, images: nextImages };
+            }
+            return c;
+        }));
+    }, [activeCarouselId]);
+
+    const captureFrame = useCallback((file: File, video: HTMLVideoElement, timestamp?: number): Promise<CapturedFrame> => {
+        if (!canvasRef.current) {
+            return Promise.reject(new Error('Canvas não está disponível.'));
+        }
+
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            return Promise.reject(new Error('Não foi possível preparar o canvas.'));
+        }
+
+        const videoUrl = URL.createObjectURL(file);
+
+        return new Promise<CapturedFrame>((resolve, reject) => {
+            const cleanup = () => {
+                if (video.src.startsWith('blob:')) {
+                    URL.revokeObjectURL(video.src);
+                }
+                video.removeAttribute('src');
+                video.load();
+            };
+
+            const onSeeked = () => {
+                video.removeEventListener('seeked', onSeeked);
+                video.removeEventListener('error', onError);
+
+                try {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    ctx.filter = 'contrast(1.035) brightness(1.01)';
+                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    ctx.filter = 'none';
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    resolve({
+                        dataUrl,
+                        duration: video.duration,
+                        timestamp: video.currentTime,
+                    });
+                } catch (err) {
+                    reject(err);
+                } finally {
+                    cleanup();
+                }
+            };
+
+            const onLoadedMetadata = () => {
+                video.removeEventListener('loadedmetadata', onLoadedMetadata);
+                const fallbackTimestamp = video.duration / 2;
+                const targetTimestamp = Math.min(
+                    Math.max(0, timestamp ?? fallbackTimestamp),
+                    Math.max(0, video.duration - 0.05)
+                );
+                video.currentTime = Number.isFinite(targetTimestamp) ? targetTimestamp : 0;
+            };
+
+            const onError = () => {
+                video.removeEventListener('loadedmetadata', onLoadedMetadata);
+                video.removeEventListener('seeked', onSeeked);
+                cleanup();
+                reject(new Error('Falha ao carregar um dos vídeos.'));
+            };
+
+            video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
+            video.addEventListener('seeked', onSeeked, { once: true });
+            video.addEventListener('error', onError, { once: true });
+            video.src = videoUrl;
+        });
+    }, []);
+
+    const handleAddCarousel = useCallback(() => {
+        const nextId = `${Date.now()}`;
+        const nextName = `Carrossel ${carousels.length + 1}`;
+        setCarousels(prev => [...prev, { id: nextId, name: nextName, images: [] }]);
+    }, [carousels.length]);
+
+    const handleRenameCarousel = useCallback((id: string, newName: string) => {
+        setCarousels(prev => prev.map(c => c.id === id ? { ...c, name: newName } : c));
+    }, []);
+
+    const handleDeleteCarousel = useCallback((id: string) => {
+        if (carousels.length <= 1) {
+            setCarousels([{ id: 'default', name: 'Carrossel 1', images: [] }]);
+            setActiveCarouselId('default');
+            setSelectedCarouselId(null);
+            return;
+        }
+        const indexToDelete = carousels.findIndex(c => c.id === id);
+        const nextCarousels = carousels.filter(c => c.id !== id);
+        setCarousels(nextCarousels);
+        
+        if (activeCarouselId === id) {
+            const nextActiveIndex = Math.max(0, indexToDelete - 1);
+            const nextActiveId = nextCarousels[nextActiveIndex].id;
+            setActiveCarouselId(nextActiveId);
+            if (selectedCarouselId === id) {
+                setSelectedCarouselId(null);
+            }
+        }
+    }, [activeCarouselId, carousels, selectedCarouselId]);
+
+    const handleOpenSearch = useCallback((id: string, half: SplitHalf) => {
+        setActiveSearchTarget({ id, half });
+    }, []);
+
+    const handleSelectFrameTimestamp = useCallback(async (idToUpdate: string, half: SplitHalf, timestamp: number) => {
+        if (!topVideoFile || !bottomVideoFile || !topVideoRef.current || !bottomVideoRef.current) return;
+
+        setError(null);
+        try {
+            if (half === 'top') {
+                const topFrame = await captureFrame(topVideoFile, topVideoRef.current, timestamp);
+                setGeneratedImages(prev => prev.map(img => (img.id === idToUpdate ? {
+                    ...img,
+                    topFrame: topFrame.dataUrl,
+                    topTimestamp: topFrame.timestamp,
+                    finalImage: '',
+                } : img)));
+            } else {
+                const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, timestamp);
+                setGeneratedImages(prev => prev.map(img => (img.id === idToUpdate ? {
+                    ...img,
+                    bottomFrame: bottomFrame.dataUrl,
+                    bottomTimestamp: bottomFrame.timestamp,
+                    finalImage: '',
+                } : img)));
+            }
+        } catch (err: any) {
+            setError(err.message || 'Falha ao atualizar o quadro com o frame selecionado.');
+        }
+    }, [bottomVideoFile, captureFrame, setGeneratedImages, topVideoFile]);
+
+    const resetGeneratedImages = () => {
+        setGeneratedImages([]);
+        setSelectedCarouselId(null);
+        setError(null);
+    };
+
+    const findNewTimestamp = (duration: number, existingTimestamps: number[]): number => {
+        for (let i = 0; i < 20; i++) {
+            const randomTime = Math.random() * duration;
+            const minDistance = duration * 0.05;
+            const isTooClose = existingTimestamps.some(ts => Math.abs(ts - randomTime) < minDistance);
+            if (!isTooClose) return randomTime;
+        }
+
+        return Math.random() * duration;
+    };
+
+    const generateSplitFrame = useCallback(async (
+        topTimestamp?: number,
+        bottomTimestamp?: number,
+        topCropPositionX = 50,
+        bottomCropPositionX = 50,
+    ): Promise<Omit<GeneratedImage, 'title'> | null> => {
+        if (!topVideoFile || !bottomVideoFile || !topVideoRef.current || !bottomVideoRef.current) return null;
+
+        const topFrame = await captureFrame(topVideoFile, topVideoRef.current, topTimestamp);
+        const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, bottomTimestamp);
+
+        return {
+            id: `${topFrame.timestamp}-${bottomFrame.timestamp}-${Math.random()}`,
+            topFrame: topFrame.dataUrl,
+            bottomFrame: bottomFrame.dataUrl,
+            finalImage: '',
+            text: '',
+            highlightedWords: [],
+            fontSize: 45,
+            topCropPositionX,
+            bottomCropPositionX,
+            textPosition: 'bottom',
+            topTimestamp: topFrame.timestamp,
+            bottomTimestamp: bottomFrame.timestamp,
+        };
+    }, [bottomVideoFile, captureFrame, topVideoFile]);
+
+    const extractFrames = useCallback(async () => {
+        if (!topVideoFile || !bottomVideoFile) return;
+
+        setIsProcessing(true);
+        setError(null);
+        setGeneratedImages([]);
+
+        try {
+            const firstFrame = await generateSplitFrame();
+            if (firstFrame) {
+                setGeneratedImages([{ ...firstFrame, title: 'Print 01' }]);
+                setSelectedCarouselId(activeCarouselId);
+            }
+        } catch (err: any) {
+            console.error('Error extracting split frame:', err);
+            setError(err.message || 'Ocorreu um erro ao extrair os quadros.');
+        } finally {
+            setIsProcessing(false);
+        }
+    }, [activeCarouselId, bottomVideoFile, generateSplitFrame, setGeneratedImages, topVideoFile]);
+
+    const handleCardUpdate = useCallback((id: string, field: keyof Omit<GeneratedImage, 'id'>, value: any) => {
+        setGeneratedImages(prevImages =>
+            prevImages.map(img => (img.id === id ? { ...img, [field]: value } : img))
+        );
+    }, []);
+
+    const handleAddCover = useCallback(async () => {
+        if (!topVideoFile || !bottomVideoFile || isAddingCover || !topVideoRef.current || !bottomVideoRef.current) return;
+        setIsAddingCover(true);
+        setError(null);
+
+        try {
+            const topProbe = await captureFrame(topVideoFile, topVideoRef.current, 0);
+            const bottomProbe = await captureFrame(bottomVideoFile, bottomVideoRef.current, 0);
+            const topTimestamp = findNewTimestamp(topProbe.duration, generatedImages.map(img => img.topTimestamp));
+            const bottomTimestamp = findNewTimestamp(bottomProbe.duration, generatedImages.map(img => img.bottomTimestamp));
+            const lastImage = generatedImages[generatedImages.length - 1];
+
+            const newFrame = await generateSplitFrame(
+                topTimestamp,
+                bottomTimestamp,
+                lastImage?.topCropPositionX ?? 50,
+                lastImage?.bottomCropPositionX ?? 50,
+            );
+
+            if (newFrame) {
+                setGeneratedImages(prev => [...prev, {
+                    ...newFrame,
+                    title: `Print ${String(prev.length + 1).padStart(2, '0')}`,
+                }]);
+            }
+        } catch (err: any) {
+            setError(err.message || 'Falha ao gerar novo print.');
+        } finally {
+            setIsAddingCover(false);
+        }
+    }, [bottomVideoFile, captureFrame, generateSplitFrame, generatedImages, isAddingCover, topVideoFile]);
+
+    const handleRegenerateHalf = useCallback(async (idToReplace: string, half: SplitHalf) => {
+        if (!topVideoFile || !bottomVideoFile || regeneratingTarget || !topVideoRef.current || !bottomVideoRef.current) return;
+
+        setRegeneratingTarget({ id: idToReplace, half });
+        setError(null);
+
+        try {
+            const originalImage = generatedImages.find(img => img.id === idToReplace);
+            if (!originalImage) return;
+
+            if (half === 'top') {
+                const topProbe = await captureFrame(topVideoFile, topVideoRef.current, 0);
+                const topTimestamp = findNewTimestamp(
+                    topProbe.duration,
+                    generatedImages.filter(img => img.id !== idToReplace).map(img => img.topTimestamp)
+                );
+                const topFrame = await captureFrame(topVideoFile, topVideoRef.current, topTimestamp);
+
+                setGeneratedImages(prev => prev.map(img => (img.id === idToReplace ? {
+                    ...img,
+                    topFrame: topFrame.dataUrl,
+                    topTimestamp: topFrame.timestamp,
+                    finalImage: '',
+                } : img)));
+            } else {
+                const bottomProbe = await captureFrame(bottomVideoFile, bottomVideoRef.current, 0);
+                const bottomTimestamp = findNewTimestamp(
+                    bottomProbe.duration,
+                    generatedImages.filter(img => img.id !== idToReplace).map(img => img.bottomTimestamp)
+                );
+                const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, bottomTimestamp);
+
+                setGeneratedImages(prev => prev.map(img => (img.id === idToReplace ? {
+                    ...img,
+                    bottomFrame: bottomFrame.dataUrl,
+                    bottomTimestamp: bottomFrame.timestamp,
+                    finalImage: '',
+                } : img)));
+            }
+        } catch (err: any) {
+            setError(err.message || 'Falha ao regerar o quadro.');
+        } finally {
+            setRegeneratingTarget(null);
+        }
+    }, [bottomVideoFile, captureFrame, generatedImages, regeneratingTarget, topVideoFile]);
+
+    const handleDeleteCover = useCallback((idToDelete: string) => {
+        setGeneratedImages(prev => prev.filter(img => img.id !== idToDelete));
+    }, []);
+
+    const handleDownloadAll = async () => {
+        if (generatedImages.length === 0 || isZipping) return;
+
+        setIsZipping(true);
+        setError(null);
+
+        try {
+            const zip = new JSZip();
+
+            for (let i = 0; i < generatedImages.length; i++) {
+                const image = generatedImages[i];
+                const response = await fetch(image.finalImage);
+                const blob = await response.blob();
+                const sanitizedTitle = image.title.replace(/[\s\W]+/g, '_') || `print_${i + 1}`;
+                zip.file(`${sanitizedTitle}.jpg`, blob);
+            }
+
+            const zipBlob = await zip.generateAsync({ type: 'blob' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(zipBlob);
+            const zipName = `${activeCarousel.name.trim().replace(/[\s\W]+/g, '_') || 'carrossel'}.zip`;
+            link.download = zipName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(link.href);
+        } catch (err) {
+            console.error('Error zipping files:', err);
+            setError('Não foi possível criar o arquivo zip. Por favor, tente baixar os arquivos individualmente.');
+        } finally {
+            setIsZipping(false);
+        }
+    };
+
+    const handleDownloadAllCarousels = async () => {
+        const hasImages = carousels.some(c => c.images.length > 0);
+        if (!hasImages || isZipping) return;
+
+        setIsZipping(true);
+        setError(null);
+
+        try {
+            const zip = new JSZip();
+
+            for (const carousel of carousels) {
+                if (carousel.images.length === 0) continue;
+                
+                const folderName = carousel.name.trim().replace(/[\s\W]+/g, '_') || `carrossel_${carousel.id}`;
+                const folder = zip.folder(folderName);
+                if (!folder) continue;
+
+                for (let i = 0; i < carousel.images.length; i++) {
+                    const image = carousel.images[i];
+                    const response = await fetch(image.finalImage);
+                    const blob = await response.blob();
+                    const sanitizedTitle = image.title.replace(/[\s\W]+/g, '_') || `print_${i + 1}`;
+                    folder.file(`${sanitizedTitle}.jpg`, blob);
+                }
+            }
+
+            const zipBlob = await zip.generateAsync({ type: 'blob' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(zipBlob);
+            link.download = 'todos-os-carrosseis.zip';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(link.href);
+        } catch (err) {
+            console.error('Error zipping all carousels:', err);
+            setError('Não foi possível criar o arquivo zip contendo todos os carrosséis.');
+        } finally {
+            setIsZipping(false);
+        }
+    };
+
+    const canGenerate = !!topVideoFile && !!bottomVideoFile && !isProcessing && !regeneratingTarget && !isAddingCover;
+
+    return (
+        <div className="relative min-h-screen isolate overflow-hidden">
+            <div className="absolute inset-0 -z-10 overflow-hidden">
+                <div className="animate-aurora-1 absolute left-[50%] top-0 h-[48rem] w-[48rem] -translate-x-1/2 rounded-full bg-gradient-to-br from-[#0077b6] to-transparent opacity-20 blur-3xl"></div>
+                <div className="animate-aurora-2 absolute left-[20%] top-[20%] h-[32rem] w-[50rem] -translate-x-1/2 rounded-full bg-gradient-to-br from-[#00adef] to-transparent opacity-10 blur-3xl"></div>
+                <div className="animate-aurora-3 absolute right-[20%] bottom-[10%] h-[24rem] w-[40rem] translate-x-1/2 rounded-full bg-gradient-to-br from-purple-600 to-transparent opacity-10 blur-3xl"></div>
+            </div>
+
+            <header className="py-4 border-b border-white/10 flex justify-center">
+                <img src="https://ik.imagekit.io/zslvvoal4/Logo%20Impact.webp?updatedAt=1761153002773" alt="Gerador de Carrosséis de Podcast Logo" className="w-auto h-10"/>
+            </header>
+
+            <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+                <main>
+                    <div className="text-center my-8 sm:my-12">
+                        <h1 className="text-4xl sm:text-5xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-[#ffd84d] to-[#00adef]">
+                            Gerador de Splits de Podcast
+                        </h1>
+                        <p className="mt-4 text-xl text-gray-400">
+                            Envie as duas câmeras, gere prints em split 50/50 e posicione a fala em cima ou embaixo.
+                        </p>
+                    </div>
+                
+                    <div className="max-w-4xl mx-auto bg-black/30 backdrop-blur-xl rounded-2xl shadow-2xl p-6 mb-12 border border-white/10">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <FileUploader
+                                inputId="top-camera-file"
+                                label="Câmera de cima"
+                                onFileChange={(file) => {
+                                    setTopVideoFile(file);
+                                    resetGeneratedImages();
+                                }}
+                            />
+                            <FileUploader
+                                inputId="bottom-camera-file"
+                                label="Câmera de baixo"
+                                onFileChange={(file) => {
+                                    setBottomVideoFile(file);
+                                    resetGeneratedImages();
+                                }}
+                            />
+                        </div>
+                        <div className="mt-6 flex items-center justify-between gap-4 text-sm text-gray-400">
+                            <span>Texto padrão: tamanho 45, amarelo <span className="font-mono" style={{ color: DEFAULT_TEXT_COLOR }}>{DEFAULT_TEXT_COLOR}</span></span>
+                        </div>
+                        <Button 
+                            onClick={extractFrames} 
+                            disabled={!canGenerate}
+                            className="w-full mt-6"
+                        >
+                            {isProcessing ? 'Gerando...' : 'Gerar Split'}
+                        </Button>
+
+                        {/* Abas removidas daqui conforme instrução para manter apenas as câmeras e o botão Gerar Split no container superior */}
+                    </div>
+                    
+                    {error && (
+                        <div className="text-center my-8 p-4 bg-red-500/20 text-red-400 border border-red-500/50 rounded-lg">
+                            <p><strong>Erro:</strong> {error}</p>
+                        </div>
+                    )}
+
+                    {isProcessing && <Loader />}
+
+                    {topVideoFile && bottomVideoFile && (
+                        <div className="mt-12">
+                            {selectedCarouselId === null ? (
+                                /* Visualizador em Grade dos Carrosséis */
+                                <div className="max-w-4xl mx-auto">
+                                    <div className="flex justify-between items-center mb-6">
+                                        <h2 className="text-2xl font-bold text-white">Seus Carrosséis</h2>
+                                        <button
+                                            onClick={handleDownloadAllCarousels}
+                                            disabled={isZipping || !carousels.some(c => c.images.length > 0)}
+                                            className="px-4 py-2 bg-[#00adef]/20 hover:bg-[#00adef]/30 border border-[#00adef]/40 text-[#00adef] font-semibold rounded-xl transition duration-300 text-sm disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-[#00adef]/5"
+                                        >
+                                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                                            </svg>
+                                            Baixar Todos (ZIP)
+                                        </button>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+                                        {carousels.map(carousel => (
+                                            <div
+                                                key={carousel.id}
+                                                onClick={() => {
+                                                    setActiveCarouselId(carousel.id);
+                                                    setSelectedCarouselId(carousel.id);
+                                                }}
+                                                className="group cursor-pointer bg-black/30 backdrop-blur-xl border border-white/10 rounded-2xl p-6 hover:bg-black/45 hover:border-[#00adef]/50 hover:shadow-lg hover:shadow-[#00adef]/5 transition-all duration-300 flex flex-col justify-between aspect-[4/3]"
+                                            >
+                                                <div className="flex justify-between items-start">
+                                                    <div className="p-3 bg-white/5 rounded-xl text-[#00adef] group-hover:bg-[#00adef]/15 transition duration-300">
+                                                        <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" />
+                                                        </svg>
+                                                    </div>
+                                                    <div className="flex gap-1.5" onClick={e => e.stopPropagation()}>
+                                                        <button
+                                                            onClick={() => {
+                                                                const newName = prompt('Digite o novo nome para o carrossel:', carousel.name);
+                                                                if (newName && newName.trim()) {
+                                                                    handleRenameCarousel(carousel.id, newName.trim());
+                                                                }
+                                                            }}
+                                                            className="p-1.5 text-gray-500 hover:text-[#00adef] hover:bg-white/5 rounded-lg transition"
+                                                            title="Renomear Carrossel"
+                                                        >
+                                                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                                <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                                            </svg>
+                                                        </button>
+                                                        {carousels.length > 1 && (
+                                                            <button
+                                                                onClick={() => {
+                                                                    if (confirm(`Tem certeza que deseja excluir o carrossel "${carousel.name}"? Todos os prints dele serão apagados.`)) {
+                                                                        handleDeleteCarousel(carousel.id);
+                                                                    }
+                                                                }}
+                                                                className="p-1.5 text-gray-500 hover:text-red-400 hover:bg-white/5 rounded-lg transition"
+                                                                title="Excluir Carrossel"
+                                                            >
+                                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                                </svg>
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <div className="mt-4">
+                                                    <h4 className="text-lg font-bold text-white group-hover:text-[#00adef] transition duration-300">
+                                                        {carousel.name}
+                                                    </h4>
+                                                    <p className="text-sm text-gray-400 mt-1">
+                                                        {carousel.images.length === 1 ? '1 print gerado' : `${carousel.images.length} prints gerados`}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        ))}
+
+                                        {/* Card "Criar Novo Carrossel" - Estilizado como AddCoverCard */}
+                                        <button
+                                            onClick={handleAddCarousel}
+                                            className="group bg-black/10 hover:bg-black/20 backdrop-blur-xl rounded-2xl border-2 border-dashed border-white/10 hover:border-[#00adef]/50 hover:shadow-lg hover:shadow-[#00adef]/5 transition-all duration-300 flex flex-col items-center justify-center aspect-[4/3] text-gray-400 hover:text-white"
+                                        >
+                                            <svg className="w-10 h-10 text-gray-500 group-hover:text-[#00adef] transition duration-300 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                                            </svg>
+                                            <span className="font-semibold text-sm">Criar Novo Carrossel</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                /* Detalhes do Carrossel Selecionado (Dissecado) */
+                                <>
+                                    <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
+                                        <div className="flex items-center gap-4">
+                                            <button
+                                                onClick={() => setSelectedCarouselId(null)}
+                                                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white font-semibold hover:bg-white/10 transition duration-300 text-sm shadow-md"
+                                            >
+                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                                                </svg>
+                                                Voltar para Carrosséis
+                                            </button>
+                                            <div>
+                                                <h2 className="text-2xl font-bold text-white flex items-center gap-2">
+                                                    {activeCarousel.name}
+                                                    <button
+                                                        onClick={() => {
+                                                            const newName = prompt('Digite o novo nome para o carrossel:', activeCarousel.name);
+                                                            if (newName && newName.trim()) {
+                                                                handleRenameCarousel(activeCarousel.id, newName.trim());
+                                                            }
+                                                        }}
+                                                        title="Renomear Carrossel"
+                                                        className="text-gray-500 hover:text-[#00adef] transition duration-200"
+                                                    >
+                                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                            <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" />
+                                                        </svg>
+                                                    </button>
+                                                </h2>
+                                                <p className="text-xs text-gray-400 mt-0.5">
+                                                    {generatedImages.length === 1 ? '1 print' : `${generatedImages.length} prints`} neste carrossel
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-3">
+                                            <button 
+                                                onClick={handleDownloadAll} 
+                                                disabled={isZipping || isProcessing || !!regeneratingTarget || isAddingCover || generatedImages.length === 0}
+                                                className="px-4 py-2.5 font-semibold text-white rounded-lg border border-[#00adef]/30 bg-[#00adef]/10 hover:bg-[#00adef]/20 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-sm shadow-md"
+                                            >
+                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                                                </svg>
+                                                {isZipping ? 'Processando...' : 'Baixar Carrossel Atual'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                                        {generatedImages.map((image) => (
+                                            <ImageCard 
+                                                key={image.id} 
+                                                image={image} 
+                                                onUpdate={handleCardUpdate}
+                                                onRegenerateHalf={handleRegenerateHalf}
+                                                regeneratingHalf={regeneratingTarget?.id === image.id ? regeneratingTarget.half : null}
+                                                onDelete={handleDeleteCover}
+                                                onOpenSearch={handleOpenSearch}
+                                            />
+                                        ))}
+                                        <AddCoverCard 
+                                            onClick={handleAddCover}
+                                            isLoading={isAddingCover}
+                                            isDisabled={isZipping || isProcessing || !!regeneratingTarget}
+                                        />
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    )}
+                </main>
+            </div>
+            <video ref={topVideoRef} className="hidden" muted playsInline crossOrigin="anonymous" />
+            <video ref={bottomVideoRef} className="hidden" muted playsInline crossOrigin="anonymous" />
+            <canvas ref={canvasRef} className="hidden" />
+
+            {activeSearchTarget && (
+                <QuickFrameSearchModal
+                    isOpen={!!activeSearchTarget}
+                    onClose={() => setActiveSearchTarget(null)}
+                    videoFile={activeSearchTarget.half === 'top' ? topVideoFile : bottomVideoFile}
+                    currentTimestamp={
+                        generatedImages.find(img => img.id === activeSearchTarget.id)?.[
+                            activeSearchTarget.half === 'top' ? 'topTimestamp' : 'bottomTimestamp'
+                        ] || 0
+                    }
+                    onSelectTimestamp={(ts) => handleSelectFrameTimestamp(activeSearchTarget.id, activeSearchTarget.half, ts)}
+                    title={`Busca Rápida de Expressão - Câmera de ${activeSearchTarget.half === 'top' ? 'Cima' : 'Baixo'}`}
+                />
+            )}
+        </div>
+    );
+};
+
+export default App;
