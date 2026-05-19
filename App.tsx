@@ -569,6 +569,7 @@ const App: React.FC = () => {
     const searchVideoLabel = searchVideoFile === topVideoFile ? 'Cima' : 'Baixo';
 
     const canGenerate = (!!topVideoFile || !!bottomVideoFile) && !isProcessing && !regeneratingTarget && !isAddingCover;
+    const showCompact = ((topVideoFile && bottomVideoFile) || ((topVideoFile || bottomVideoFile) && generatedImages.length > 0)) && !isUploadExpanded;
 
     return (
         <div className="relative min-h-screen isolate overflow-hidden">
@@ -593,43 +594,56 @@ const App: React.FC = () => {
                         </p>
                     </div>
                 
-                    {(topVideoFile || bottomVideoFile) && !isUploadExpanded ? (
+                    {showCompact ? (
                         /* Sleek, Premium Compact Header Banner */
-                        <div className="max-w-4xl mx-auto bg-black/40 backdrop-blur-2xl rounded-2xl shadow-xl p-4 mb-8 border border-white/10 flex flex-wrap items-center justify-between gap-4">
-                            <div className="flex items-center gap-3 flex-wrap">
-                                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl text-xs text-gray-300">
+                        <div className="max-w-2xl mx-auto bg-black/40 backdrop-blur-2xl rounded-2xl shadow-xl p-3 mb-8 border border-white/10 flex flex-wrap items-center justify-center gap-3">
+                            <input
+                                id="compact-top-file"
+                                type="file"
+                                accept="video/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) {
+                                        setTopVideoFile(file);
+                                        resetGeneratedImages();
+                                    }
+                                }}
+                            />
+                            <input
+                                id="compact-bottom-file"
+                                type="file"
+                                accept="video/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) {
+                                        setBottomVideoFile(file);
+                                        resetGeneratedImages();
+                                    }
+                                }}
+                            />
+                            <div className="flex items-center gap-3 flex-wrap w-full justify-center">
+                                <label
+                                    htmlFor="compact-top-file"
+                                    className="flex items-center gap-2 px-3.5 py-2 bg-white/5 hover:bg-white/10 hover:border-white/20 border border-white/10 rounded-xl text-xs text-gray-300 cursor-pointer transition duration-300 hover:scale-[1.02] active:scale-[0.98] select-none shadow-inner"
+                                >
                                     <svg className="w-4 h-4 text-[#00adef]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
                                     </svg>
-                                    <span>Câmera Cima: <strong className="text-white">{topVideoFile ? topVideoFile.name : 'Nenhuma'}</strong></span>
-                                </div>
-                                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl text-xs text-gray-300">
+                                    <span>Câmera Cima: <strong className="text-white font-semibold">{topVideoFile ? topVideoFile.name : 'Nenhuma'}</strong></span>
+                                    <span className="text-[10px] text-gray-400 bg-white/5 border border-white/5 px-2 py-0.5 rounded-md hover:bg-white/10 hover:text-white transition">Clique para trocar</span>
+                                </label>
+                                <label
+                                    htmlFor="compact-bottom-file"
+                                    className="flex items-center gap-2 px-3.5 py-2 bg-white/5 hover:bg-white/10 hover:border-white/20 border border-white/10 rounded-xl text-xs text-gray-300 cursor-pointer transition duration-300 hover:scale-[1.02] active:scale-[0.98] select-none shadow-inner"
+                                >
                                     <svg className="w-4 h-4 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                                         <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
                                     </svg>
-                                    <span>Câmera Baixo: <strong className="text-white">{bottomVideoFile ? bottomVideoFile.name : 'Nenhuma'}</strong></span>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center gap-2.5">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsUploadExpanded(true)}
-                                    className="px-3.5 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold rounded-xl text-gray-300 transition duration-300 flex items-center gap-1.5"
-                                >
-                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" />
-                                    </svg>
-                                    Gerenciar Vídeos
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={extractFrames}
-                                    disabled={!canGenerate}
-                                    className="px-5 py-2 bg-gradient-to-r from-[#00adef] to-[#0077b6] hover:from-[#00adef]/90 hover:to-[#0077b6]/90 disabled:opacity-50 text-xs font-semibold rounded-xl text-white shadow-lg shadow-[#00adef]/10 transition duration-300 flex items-center gap-1.5"
-                                >
-                                    {isProcessing ? 'Gerando...' : 'Gerar Split'}
-                                </button>
+                                    <span>Câmera Baixo: <strong className="text-white font-semibold">{bottomVideoFile ? bottomVideoFile.name : 'Nenhuma'}</strong></span>
+                                    <span className="text-[10px] text-gray-400 bg-white/5 border border-white/5 px-2 py-0.5 rounded-md hover:bg-white/10 hover:text-white transition">Clique para trocar</span>
+                                </label>
                             </div>
                         </div>
                     ) : (
