@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import type { GeneratedImage, Carousel } from './types';
+import type { GeneratedImage, Carousel, LayoutMode } from './types';
 import { FileUploader } from './components/FileUploader';
 import { ImageCard } from './components/ImageCard';
 import { Button } from './components/Button';
@@ -165,11 +165,12 @@ const App: React.FC = () => {
     }, []);
 
     const handleSelectFrameTimestamp = useCallback(async (idToUpdate: string, half: SplitHalf, timestamp: number) => {
-        if (!topVideoFile || !bottomVideoFile || !topVideoRef.current || !bottomVideoRef.current) return;
+        if (half === 'top' && (!topVideoFile || !topVideoRef.current)) return;
+        if (half === 'bottom' && (!bottomVideoFile || !bottomVideoRef.current)) return;
 
         setError(null);
         try {
-            if (half === 'top') {
+            if (half === 'top' && topVideoFile && topVideoRef.current) {
                 const topFrame = await captureFrame(topVideoFile, topVideoRef.current, timestamp);
                 setGeneratedImages(prev => prev.map(img => (img.id === idToUpdate ? {
                     ...img,
@@ -177,7 +178,7 @@ const App: React.FC = () => {
                     topTimestamp: topFrame.timestamp,
                     finalImage: '',
                 } : img)));
-            } else {
+            } else if (half === 'bottom' && bottomVideoFile && bottomVideoRef.current) {
                 const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, timestamp);
                 setGeneratedImages(prev => prev.map(img => (img.id === idToUpdate ? {
                     ...img,
@@ -214,15 +215,38 @@ const App: React.FC = () => {
         topCropPositionX = 50,
         bottomCropPositionX = 50,
     ): Promise<Omit<GeneratedImage, 'title'> | null> => {
-        if (!topVideoFile || !bottomVideoFile || !topVideoRef.current || !bottomVideoRef.current) return null;
+        if (!topVideoFile && !bottomVideoFile) return null;
+        if (topVideoFile && !topVideoRef.current) return null;
+        if (bottomVideoFile && !bottomVideoRef.current) return null;
 
-        const topFrame = await captureFrame(topVideoFile, topVideoRef.current, topTimestamp);
-        const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, bottomTimestamp);
+        let topFrameData = '';
+        let topTime = 0;
+        if (topVideoFile && topVideoRef.current) {
+            const topFrame = await captureFrame(topVideoFile, topVideoRef.current, topTimestamp);
+            topFrameData = topFrame.dataUrl;
+            topTime = topFrame.timestamp;
+        }
+
+        let bottomFrameData = '';
+        let bottomTime = 0;
+        if (bottomVideoFile && bottomVideoRef.current) {
+            const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, bottomTimestamp);
+            bottomFrameData = bottomFrame.dataUrl;
+            bottomTime = bottomFrame.timestamp;
+        }
+
+        // Determine default layout mode
+        let defaultLayout: LayoutMode = 'split';
+        if (!topVideoFile) {
+            defaultLayout = 'bottomOnly';
+        } else if (!bottomVideoFile) {
+            defaultLayout = 'topOnly';
+        }
 
         return {
-            id: `${topFrame.timestamp}-${bottomFrame.timestamp}-${Math.random()}`,
-            topFrame: topFrame.dataUrl,
-            bottomFrame: bottomFrame.dataUrl,
+            id: `${topTime}-${bottomTime}-${Math.random()}`,
+            topFrame: topFrameData,
+            bottomFrame: bottomFrameData,
             finalImage: '',
             text: '',
             highlightedWords: [],
@@ -230,13 +254,14 @@ const App: React.FC = () => {
             topCropPositionX,
             bottomCropPositionX,
             textPosition: 'bottom',
-            topTimestamp: topFrame.timestamp,
-            bottomTimestamp: bottomFrame.timestamp,
+            topTimestamp: topTime,
+            bottomTimestamp: bottomTime,
+            layoutMode: defaultLayout,
         };
     }, [bottomVideoFile, captureFrame, topVideoFile]);
 
     const extractFrames = useCallback(async () => {
-        if (!topVideoFile || !bottomVideoFile) return;
+        if (!topVideoFile && !bottomVideoFile) return;
 
         setIsProcessing(true);
         setError(null);
@@ -263,15 +288,25 @@ const App: React.FC = () => {
     }, []);
 
     const handleAddCover = useCallback(async () => {
-        if (!topVideoFile || !bottomVideoFile || isAddingCover || !topVideoRef.current || !bottomVideoRef.current) return;
+        if ((!topVideoFile && !bottomVideoFile) || isAddingCover) return;
+        if (topVideoFile && !topVideoRef.current) return;
+        if (bottomVideoFile && !bottomVideoRef.current) return;
         setIsAddingCover(true);
         setError(null);
 
         try {
-            const topProbe = await captureFrame(topVideoFile, topVideoRef.current, 0);
-            const bottomProbe = await captureFrame(bottomVideoFile, bottomVideoRef.current, 0);
-            const topTimestamp = findNewTimestamp(topProbe.duration, generatedImages.map(img => img.topTimestamp));
-            const bottomTimestamp = findNewTimestamp(bottomProbe.duration, generatedImages.map(img => img.bottomTimestamp));
+            let topTimestamp: number | undefined;
+            if (topVideoFile && topVideoRef.current) {
+                const topProbe = await captureFrame(topVideoFile, topVideoRef.current, 0);
+                topTimestamp = findNewTimestamp(topProbe.duration, generatedImages.map(img => img.topTimestamp));
+            }
+
+            let bottomTimestamp: number | undefined;
+            if (bottomVideoFile && bottomVideoRef.current) {
+                const bottomProbe = await captureFrame(bottomVideoFile, bottomVideoRef.current, 0);
+                bottomTimestamp = findNewTimestamp(bottomProbe.duration, generatedImages.map(img => img.bottomTimestamp));
+            }
+
             const lastImage = generatedImages[generatedImages.length - 1];
 
             const newFrame = await generateSplitFrame(
@@ -295,7 +330,9 @@ const App: React.FC = () => {
     }, [bottomVideoFile, captureFrame, generateSplitFrame, generatedImages, isAddingCover, topVideoFile]);
 
     const handleRegenerateHalf = useCallback(async (idToReplace: string, half: SplitHalf) => {
-        if (!topVideoFile || !bottomVideoFile || regeneratingTarget || !topVideoRef.current || !bottomVideoRef.current) return;
+        if (regeneratingTarget) return;
+        if (half === 'top' && (!topVideoFile || !topVideoRef.current)) return;
+        if (half === 'bottom' && (!bottomVideoFile || !bottomVideoRef.current)) return;
 
         setRegeneratingTarget({ id: idToReplace, half });
         setError(null);
@@ -304,7 +341,7 @@ const App: React.FC = () => {
             const originalImage = generatedImages.find(img => img.id === idToReplace);
             if (!originalImage) return;
 
-            if (half === 'top') {
+            if (half === 'top' && topVideoFile && topVideoRef.current) {
                 const topProbe = await captureFrame(topVideoFile, topVideoRef.current, 0);
                 const topTimestamp = findNewTimestamp(
                     topProbe.duration,
@@ -318,7 +355,7 @@ const App: React.FC = () => {
                     topTimestamp: topFrame.timestamp,
                     finalImage: '',
                 } : img)));
-            } else {
+            } else if (half === 'bottom' && bottomVideoFile && bottomVideoRef.current) {
                 const bottomProbe = await captureFrame(bottomVideoFile, bottomVideoRef.current, 0);
                 const bottomTimestamp = findNewTimestamp(
                     bottomProbe.duration,
@@ -420,7 +457,7 @@ const App: React.FC = () => {
         }
     };
 
-    const canGenerate = !!topVideoFile && !!bottomVideoFile && !isProcessing && !regeneratingTarget && !isAddingCover;
+    const canGenerate = (!!topVideoFile || !!bottomVideoFile) && !isProcessing && !regeneratingTarget && !isAddingCover;
 
     return (
         <div className="relative min-h-screen isolate overflow-hidden">
@@ -441,7 +478,7 @@ const App: React.FC = () => {
                             Gerador de Splits de Podcast
                         </h1>
                         <p className="mt-4 text-xl text-gray-400">
-                            Envie as duas câmeras, gere prints em split 50/50 e posicione a fala em cima ou embaixo.
+                            Envie uma ou duas câmeras, gere prints em split 50/50, tela cheia ou duplicado, e posicione a fala.
                         </p>
                     </div>
                 
@@ -486,7 +523,7 @@ const App: React.FC = () => {
 
                     {isProcessing && <Loader />}
 
-                    {topVideoFile && bottomVideoFile && (
+                    {(topVideoFile || bottomVideoFile) && (
                         <div className="mt-12">
                             {selectedCarouselId === null ? (
                                 /* Visualizador em Grade dos Carrosséis */

@@ -1,3 +1,5 @@
+export type LayoutMode = 'split' | 'topOnly' | 'bottomOnly' | 'topDuplicated' | 'bottomDuplicated';
+
 export interface GeneratedImage {
   id: string;
   topFrame: string;
@@ -12,6 +14,7 @@ export interface GeneratedImage {
   topTimestamp: number;
   bottomTimestamp: number;
   title: string;
+  layoutMode?: LayoutMode;
 }
 
 export interface Carousel {

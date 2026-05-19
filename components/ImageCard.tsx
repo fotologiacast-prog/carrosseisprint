@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { GeneratedImage } from '../types';
+import type { GeneratedImage, LayoutMode } from '../types';
 import { DownloadIcon, RefreshIcon, DeleteIcon, SearchIcon } from './Icons';
 
 const OUTPUT_WIDTH = 1080;
@@ -140,6 +140,29 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         ctx.drawImage(sourceImage, sx, sy, sWidth, sHeight, 0, destY, OUTPUT_WIDTH, HALF_HEIGHT);
     };
 
+    const drawFullImage = (
+        ctx: CanvasRenderingContext2D,
+        sourceImage: HTMLImageElement,
+        cropX: number
+    ) => {
+        const outputRatio = OUTPUT_WIDTH / OUTPUT_HEIGHT;
+        const sourceRatio = sourceImage.naturalWidth / sourceImage.naturalHeight;
+        let sx = 0;
+        let sy = 0;
+        let sWidth = sourceImage.naturalWidth;
+        let sHeight = sourceImage.naturalHeight;
+
+        if (sourceRatio > outputRatio) {
+            sWidth = sourceImage.naturalHeight * outputRatio;
+            sx = (sourceImage.naturalWidth - sWidth) * (clampCropX(cropX) / 100);
+        } else {
+            sHeight = sourceImage.naturalWidth / outputRatio;
+            sy = (sourceImage.naturalHeight - sHeight) / 2;
+        }
+
+        ctx.drawImage(sourceImage, sx, sy, sWidth, sHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+    };
+
     const drawCaption = (ctx: CanvasRenderingContext2D) => {
         if (!image.text.trim()) return;
 
@@ -196,28 +219,56 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
     };
 
     const drawImageWithText = useCallback((commitFinal: boolean, topCropX: number, bottomCropX: number) => {
-        if (!canvasRef.current || !topSourceImageRef.current || !bottomSourceImageRef.current) return;
+        if (!canvasRef.current) return;
         const canvas = canvasRef.current;
         const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const currentLayout = image.layoutMode || 'split';
         const topSourceImage = topSourceImageRef.current;
         const bottomSourceImage = bottomSourceImageRef.current;
-        if (!ctx || !topSourceImage.complete || !bottomSourceImage.complete) return;
+
+        const needsTop = ['split', 'topOnly', 'topDuplicated'].includes(currentLayout);
+        const needsBottom = ['split', 'bottomOnly', 'bottomDuplicated'].includes(currentLayout);
+
+        if (needsTop && (!topSourceImage || !topSourceImage.complete)) return;
+        if (needsBottom && (!bottomSourceImage || !bottomSourceImage.complete)) return;
 
         canvas.width = OUTPUT_WIDTH;
         canvas.height = OUTPUT_HEIGHT;
 
         ctx.filter = 'contrast(1.035) brightness(1.01)';
-        drawSplitHalf(ctx, topSourceImage, topCropX, 0);
-        drawSplitHalf(ctx, bottomSourceImage, bottomCropX, HALF_HEIGHT);
+
+        if (currentLayout === 'split') {
+            if (topSourceImage) drawSplitHalf(ctx, topSourceImage, topCropX, 0);
+            if (bottomSourceImage) drawSplitHalf(ctx, bottomSourceImage, bottomCropX, HALF_HEIGHT);
+        } else if (currentLayout === 'topOnly') {
+            if (topSourceImage) drawFullImage(ctx, topSourceImage, topCropX);
+        } else if (currentLayout === 'bottomOnly') {
+            if (bottomSourceImage) drawFullImage(ctx, bottomSourceImage, bottomCropX);
+        } else if (currentLayout === 'topDuplicated') {
+            if (topSourceImage) {
+                drawSplitHalf(ctx, topSourceImage, topCropX, 0);
+                drawSplitHalf(ctx, topSourceImage, topCropX, HALF_HEIGHT);
+            }
+        } else if (currentLayout === 'bottomDuplicated') {
+            if (bottomSourceImage) {
+                drawSplitHalf(ctx, bottomSourceImage, bottomCropX, 0);
+                drawSplitHalf(ctx, bottomSourceImage, bottomCropX, HALF_HEIGHT);
+            }
+        }
+
         ctx.filter = 'none';
         applySubtleSharpen(ctx, OUTPUT_WIDTH, OUTPUT_HEIGHT);
 
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(0, HALF_HEIGHT);
-        ctx.lineTo(OUTPUT_WIDTH, HALF_HEIGHT);
-        ctx.stroke();
+        if (['split', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout)) {
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(0, HALF_HEIGHT);
+            ctx.lineTo(OUTPUT_WIDTH, HALF_HEIGHT);
+            ctx.stroke();
+        }
 
         drawCaption(ctx);
 
@@ -226,31 +277,56 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
             setFinalImageSrc(newFinalImage);
             onUpdate(image.id, 'finalImage', newFinalImage);
         }
-    }, [image.id, image.text, image.textPosition, image.highlightedWords, onUpdate]);
+    }, [image.id, image.text, image.textPosition, image.highlightedWords, image.layoutMode, onUpdate]);
 
     useEffect(() => {
-        let loadedCount = 0;
+        let topLoaded = false;
+        let bottomLoaded = false;
         const topSourceImage = new Image();
         const bottomSourceImage = new Image();
 
-        const handleLoad = () => {
-            loadedCount += 1;
-            if (loadedCount === 2) {
-                topSourceImageRef.current = topSourceImage;
-                bottomSourceImageRef.current = bottomSourceImage;
+        const checkAndDraw = () => {
+            const currentLayout = image.layoutMode || 'split';
+            const needsTop = ['split', 'topOnly', 'topDuplicated'].includes(currentLayout);
+            const needsBottom = ['split', 'bottomOnly', 'bottomDuplicated'].includes(currentLayout);
+
+            const topReady = !needsTop || (topLoaded && image.topFrame);
+            const bottomReady = !needsBottom || (bottomLoaded && image.bottomFrame);
+
+            if (topReady && bottomReady) {
+                if (needsTop) topSourceImageRef.current = topSourceImage;
+                if (needsBottom) bottomSourceImageRef.current = bottomSourceImage;
                 drawImageWithText(true, image.topCropPositionX, image.bottomCropPositionX);
             }
         };
 
-        topSourceImage.onload = handleLoad;
-        bottomSourceImage.onload = handleLoad;
-        topSourceImage.src = image.topFrame;
-        bottomSourceImage.src = image.bottomFrame;
-    }, [drawImageWithText, image.bottomCropPositionX, image.bottomFrame, image.topCropPositionX, image.topFrame]);
+        topSourceImage.onload = () => {
+            topLoaded = true;
+            checkAndDraw();
+        };
+        bottomSourceImage.onload = () => {
+            bottomLoaded = true;
+            checkAndDraw();
+        };
+
+        if (image.topFrame) {
+            topSourceImage.src = image.topFrame;
+        } else {
+            topLoaded = true;
+        }
+
+        if (image.bottomFrame) {
+            bottomSourceImage.src = image.bottomFrame;
+        } else {
+            bottomLoaded = true;
+        }
+
+        checkAndDraw();
+    }, [drawImageWithText, image.bottomCropPositionX, image.bottomFrame, image.topCropPositionX, image.topFrame, image.layoutMode]);
 
     useEffect(() => {
         drawImageWithText(true, image.topCropPositionX, image.bottomCropPositionX);
-    }, [drawImageWithText, image.fontSize, image.text, image.textPosition, image.highlightedWords, image.topCropPositionX, image.bottomCropPositionX]);
+    }, [drawImageWithText, image.fontSize, image.text, image.textPosition, image.highlightedWords, image.topCropPositionX, image.bottomCropPositionX, image.layoutMode]);
 
     const handleDownload = () => {
         const link = document.createElement('a');
@@ -313,10 +389,21 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
     };
 
     const handlePreviewPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-        if (regeneratingHalf || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+        if (isLoading || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
 
         const rect = e.currentTarget.getBoundingClientRect();
-        const dragHalf: SplitHalf = e.clientY - rect.top < rect.height / 2 ? 'top' : 'bottom';
+        const clickY = e.clientY - rect.top;
+        const currentLayout = image.layoutMode || 'split';
+
+        let dragHalf: SplitHalf = 'top';
+        if (currentLayout === 'split') {
+            dragHalf = clickY < rect.height / 2 ? 'top' : 'bottom';
+        } else if (['topOnly', 'topDuplicated'].includes(currentLayout)) {
+            dragHalf = 'top';
+        } else if (['bottomOnly', 'bottomDuplicated'].includes(currentLayout)) {
+            dragHalf = 'bottom';
+        }
+
         dragStateRef.current = {
             pointerId: e.pointerId,
             startX: e.clientX,
@@ -363,6 +450,10 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
     };
 
     const isLoading = !!regeneratingHalf;
+    const currentLayout = image.layoutMode || 'split';
+    const showTopControls = !!image.topFrame && ['split', 'topOnly', 'topDuplicated'].includes(currentLayout);
+    const showBottomControlsInTopRight = !!image.bottomFrame && ['bottomOnly', 'bottomDuplicated'].includes(currentLayout);
+    const showBottomControlsInMiddle = !!image.bottomFrame && currentLayout === 'split';
 
     return (
         <div className="bg-black/40 backdrop-blur-2xl rounded-2xl overflow-hidden shadow-2xl border border-white/10 flex flex-col">
@@ -401,45 +492,69 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                     </ActionButton>
                 </div>
 
-                {/* Ações da metade superior no canto superior direito */}
-                <div className="absolute top-3 right-3 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                    <ActionButton
-                        onClick={() => onRegenerateHalf(image.id, 'top')}
-                        disabled={isLoading}
-                        title="Trocar Cima (Aleatório)"
-                        className="bg-blue-500/20 border-blue-400/30 hover:bg-blue-500/40"
-                    >
-                        <RefreshIcon className={`w-5 h-5 ${regeneratingHalf === 'top' ? 'animate-spin' : ''}`} />
-                    </ActionButton>
-                    <ActionButton
-                        onClick={() => onOpenSearch(image.id, 'top')}
-                        disabled={isLoading}
-                        title="Busca Rápida de Frame (Cima)"
-                        className="bg-purple-500/20 border-purple-400/30 hover:bg-purple-500/40"
-                    >
-                        <SearchIcon className="w-5 h-5" />
-                    </ActionButton>
-                </div>
+                {/* Ações do frame ativo no canto superior direito */}
+                {showTopControls && (
+                    <div className="absolute top-3 right-3 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                        <ActionButton
+                            onClick={() => onRegenerateHalf(image.id, 'top')}
+                            disabled={isLoading}
+                            title="Trocar Cima (Aleatório)"
+                            className="bg-blue-500/20 border-blue-400/30 hover:bg-blue-500/40"
+                        >
+                            <RefreshIcon className={`w-5 h-5 ${regeneratingHalf === 'top' ? 'animate-spin' : ''}`} />
+                        </ActionButton>
+                        <ActionButton
+                            onClick={() => onOpenSearch(image.id, 'top')}
+                            disabled={isLoading}
+                            title="Busca Rápida de Frame (Cima)"
+                            className="bg-purple-500/20 border-purple-400/30 hover:bg-purple-500/40"
+                        >
+                            <SearchIcon className="w-5 h-5" />
+                        </ActionButton>
+                    </div>
+                )}
 
-                {/* Ações da metade inferior no canto superior direito da metade inferior */}
-                <div className="absolute top-[calc(50%+12px)] right-3 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
-                    <ActionButton
-                        onClick={() => onRegenerateHalf(image.id, 'bottom')}
-                        disabled={isLoading}
-                        title="Trocar Baixo (Aleatório)"
-                        className="bg-blue-500/20 border-blue-400/30 hover:bg-blue-500/40"
-                    >
-                        <RefreshIcon className={`w-5 h-5 ${regeneratingHalf === 'bottom' ? 'animate-spin' : ''}`} />
-                    </ActionButton>
-                    <ActionButton
-                        onClick={() => onOpenSearch(image.id, 'bottom')}
-                        disabled={isLoading}
-                        title="Busca Rápida de Frame (Baixo)"
-                        className="bg-purple-500/20 border-purple-400/30 hover:bg-purple-500/40"
-                    >
-                        <SearchIcon className="w-5 h-5" />
-                    </ActionButton>
-                </div>
+                {showBottomControlsInTopRight && (
+                    <div className="absolute top-3 right-3 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                        <ActionButton
+                            onClick={() => onRegenerateHalf(image.id, 'bottom')}
+                            disabled={isLoading}
+                            title="Trocar Baixo (Aleatório)"
+                            className="bg-blue-500/20 border-blue-400/30 hover:bg-blue-500/40"
+                        >
+                            <RefreshIcon className={`w-5 h-5 ${regeneratingHalf === 'bottom' ? 'animate-spin' : ''}`} />
+                        </ActionButton>
+                        <ActionButton
+                            onClick={() => onOpenSearch(image.id, 'bottom')}
+                            disabled={isLoading}
+                            title="Busca Rápida de Frame (Baixo)"
+                            className="bg-purple-500/20 border-purple-400/30 hover:bg-purple-500/40"
+                        >
+                            <SearchIcon className="w-5 h-5" />
+                        </ActionButton>
+                    </div>
+                )}
+
+                {showBottomControlsInMiddle && (
+                    <div className="absolute top-[calc(50%+12px)] right-3 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                        <ActionButton
+                            onClick={() => onRegenerateHalf(image.id, 'bottom')}
+                            disabled={isLoading}
+                            title="Trocar Baixo (Aleatório)"
+                            className="bg-blue-500/20 border-blue-400/30 hover:bg-blue-500/40"
+                        >
+                            <RefreshIcon className={`w-5 h-5 ${regeneratingHalf === 'bottom' ? 'animate-spin' : ''}`} />
+                        </ActionButton>
+                        <ActionButton
+                            onClick={() => onOpenSearch(image.id, 'bottom')}
+                            disabled={isLoading}
+                            title="Busca Rápida de Frame (Baixo)"
+                            className="bg-purple-500/20 border-purple-400/30 hover:bg-purple-500/40"
+                        >
+                            <SearchIcon className="w-5 h-5" />
+                        </ActionButton>
+                    </div>
+                )}
 
                 {isLoading && (
                      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center">
@@ -475,7 +590,62 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                     rows={3}
                     disabled={isLoading}
                 />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5">
+                    <label className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider">Layout do Print</label>
+                    <div className="grid grid-cols-2 gap-2">
+                        {image.topFrame && image.bottomFrame && (
+                            <button
+                                type="button"
+                                onClick={() => onUpdate(image.id, 'layoutMode', 'split')}
+                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${(!image.layoutMode || image.layoutMode === 'split') ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                                disabled={isLoading}
+                            >
+                                Split 50/50
+                            </button>
+                        )}
+                        {image.topFrame && (
+                            <button
+                                type="button"
+                                onClick={() => onUpdate(image.id, 'layoutMode', 'topOnly')}
+                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'topOnly' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                                disabled={isLoading}
+                            >
+                                Câmera Cima (Tela Cheia)
+                            </button>
+                        )}
+                        {image.bottomFrame && (
+                            <button
+                                type="button"
+                                onClick={() => onUpdate(image.id, 'layoutMode', 'bottomOnly')}
+                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'bottomOnly' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                                disabled={isLoading}
+                            >
+                                Câmera Baixo (Tela Cheia)
+                            </button>
+                        )}
+                        {image.topFrame && (
+                            <button
+                                type="button"
+                                onClick={() => onUpdate(image.id, 'layoutMode', 'topDuplicated')}
+                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'topDuplicated' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                                disabled={isLoading}
+                            >
+                                Câmera Cima (Duplicado)
+                            </button>
+                        )}
+                        {image.bottomFrame && (
+                            <button
+                                type="button"
+                                onClick={() => onUpdate(image.id, 'layoutMode', 'bottomDuplicated')}
+                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'bottomDuplicated' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                                disabled={isLoading}
+                            >
+                                Câmera Baixo (Duplicado)
+                            </button>
+                        )}
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
                         type="button"
                         onClick={() => onUpdate(image.id, 'textPosition', 'top')}
