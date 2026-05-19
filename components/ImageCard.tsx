@@ -14,6 +14,7 @@ interface ImageCardProps {
     regeneratingHalf: SplitHalf | null;
     onDelete: (id: string) => void;
     onOpenSearch: (id: string, half: SplitHalf) => void;
+    onLayoutChange?: (id: string, nextLayout: LayoutMode) => void;
 }
 
 type SplitHalf = 'top' | 'bottom';
@@ -94,7 +95,7 @@ const wrapText = (
     };
 };
 
-export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegenerateHalf, regeneratingHalf, onDelete, onOpenSearch }) => {
+export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegenerateHalf, regeneratingHalf, onDelete, onOpenSearch, onLayoutChange }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const topSourceImageRef = useRef<HTMLImageElement | null>(null);
@@ -228,8 +229,8 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         const topSourceImage = topSourceImageRef.current;
         const bottomSourceImage = bottomSourceImageRef.current;
 
-        const needsTop = ['split', 'topOnly', 'topDuplicated'].includes(currentLayout);
-        const needsBottom = ['split', 'bottomOnly', 'bottomDuplicated'].includes(currentLayout);
+        const needsTop = ['split', 'topOnly', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout);
+        const needsBottom = ['split', 'bottomOnly', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout);
 
         if (needsTop && (!topSourceImage || !topSourceImage.complete)) return;
         if (needsBottom && (!bottomSourceImage || !bottomSourceImage.complete)) return;
@@ -239,23 +240,13 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
 
         ctx.filter = 'contrast(1.035) brightness(1.01)';
 
-        if (currentLayout === 'split') {
+        if (['split', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout)) {
             if (topSourceImage) drawSplitHalf(ctx, topSourceImage, topCropX, 0);
             if (bottomSourceImage) drawSplitHalf(ctx, bottomSourceImage, bottomCropX, HALF_HEIGHT);
         } else if (currentLayout === 'topOnly') {
             if (topSourceImage) drawFullImage(ctx, topSourceImage, topCropX);
         } else if (currentLayout === 'bottomOnly') {
             if (bottomSourceImage) drawFullImage(ctx, bottomSourceImage, bottomCropX);
-        } else if (currentLayout === 'topDuplicated') {
-            if (topSourceImage) {
-                drawSplitHalf(ctx, topSourceImage, topCropX, 0);
-                drawSplitHalf(ctx, topSourceImage, topCropX, HALF_HEIGHT);
-            }
-        } else if (currentLayout === 'bottomDuplicated') {
-            if (bottomSourceImage) {
-                drawSplitHalf(ctx, bottomSourceImage, bottomCropX, 0);
-                drawSplitHalf(ctx, bottomSourceImage, bottomCropX, HALF_HEIGHT);
-            }
         }
 
         ctx.filter = 'none';
@@ -286,9 +277,8 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         const bottomSourceImage = new Image();
 
         const checkAndDraw = () => {
-            const currentLayout = image.layoutMode || 'split';
-            const needsTop = ['split', 'topOnly', 'topDuplicated'].includes(currentLayout);
-            const needsBottom = ['split', 'bottomOnly', 'bottomDuplicated'].includes(currentLayout);
+            const needsTop = ['split', 'topOnly', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout);
+            const needsBottom = ['split', 'bottomOnly', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout);
 
             const topReady = !needsTop || (topLoaded && image.topFrame);
             const bottomReady = !needsBottom || (bottomLoaded && image.bottomFrame);
@@ -341,6 +331,36 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
     const handleDelete = () => {
         if (window.confirm('Tem certeza que deseja excluir este print? Esta ação não pode ser desfeita.')) {
             onDelete(image.id);
+        }
+    };
+
+    const handleLayoutToggle = (type: 'split' | 'only' | 'duplicated') => {
+        if (!onLayoutChange) return;
+
+        const currentLayout = image.layoutMode || 'split';
+        const hasTop = !!image.topFrame;
+        const hasBottom = !!image.bottomFrame;
+
+        if (type === 'split') {
+            if (hasTop && hasBottom) {
+                onLayoutChange(image.id, 'split');
+            }
+        } else if (type === 'only') {
+            if (currentLayout === 'topOnly' && hasBottom) {
+                onLayoutChange(image.id, 'bottomOnly');
+            } else if (currentLayout === 'bottomOnly' && hasTop) {
+                onLayoutChange(image.id, 'topOnly');
+            } else {
+                onLayoutChange(image.id, hasTop ? 'topOnly' : 'bottomOnly');
+            }
+        } else if (type === 'duplicated') {
+            if (currentLayout === 'topDuplicated' && hasBottom) {
+                onLayoutChange(image.id, 'bottomDuplicated');
+            } else if (currentLayout === 'bottomDuplicated' && hasTop) {
+                onLayoutChange(image.id, 'topDuplicated');
+            } else {
+                onLayoutChange(image.id, hasTop ? 'topDuplicated' : 'bottomDuplicated');
+            }
         }
     };
 
@@ -592,57 +612,41 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                 />
                 <div className="space-y-1.5">
                     <label className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider">Layout do Print</label>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className={`grid gap-2 ${image.topFrame && image.bottomFrame ? 'grid-cols-3' : 'grid-cols-2'}`}>
                         {image.topFrame && image.bottomFrame && (
                             <button
                                 type="button"
-                                onClick={() => onUpdate(image.id, 'layoutMode', 'split')}
-                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${(!image.layoutMode || image.layoutMode === 'split') ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                                onClick={() => handleLayoutToggle('split')}
+                                className={`rounded-lg border px-2 py-2.5 text-[11px] font-semibold transition ${currentLayout === 'split' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
                                 disabled={isLoading}
                             >
                                 Split 50/50
                             </button>
                         )}
-                        {image.topFrame && (
-                            <button
-                                type="button"
-                                onClick={() => onUpdate(image.id, 'layoutMode', 'topOnly')}
-                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'topOnly' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
-                                disabled={isLoading}
-                            >
-                                Câmera Cima (Tela Cheia)
-                            </button>
-                        )}
-                        {image.bottomFrame && (
-                            <button
-                                type="button"
-                                onClick={() => onUpdate(image.id, 'layoutMode', 'bottomOnly')}
-                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'bottomOnly' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
-                                disabled={isLoading}
-                            >
-                                Câmera Baixo (Tela Cheia)
-                            </button>
-                        )}
-                        {image.topFrame && (
-                            <button
-                                type="button"
-                                onClick={() => onUpdate(image.id, 'layoutMode', 'topDuplicated')}
-                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'topDuplicated' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
-                                disabled={isLoading}
-                            >
-                                Câmera Cima (Duplicado)
-                            </button>
-                        )}
-                        {image.bottomFrame && (
-                            <button
-                                type="button"
-                                onClick={() => onUpdate(image.id, 'layoutMode', 'bottomDuplicated')}
-                                className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${image.layoutMode === 'bottomDuplicated' ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
-                                disabled={isLoading}
-                            >
-                                Câmera Baixo (Duplicado)
-                            </button>
-                        )}
+                        <button
+                            type="button"
+                            onClick={() => handleLayoutToggle('only')}
+                            className={`rounded-lg border px-2 py-2.5 text-[11px] font-semibold transition ${['topOnly', 'bottomOnly'].includes(currentLayout) ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                            disabled={isLoading}
+                        >
+                            {currentLayout === 'topOnly' 
+                                ? 'Tela Cheia (Cima)' 
+                                : currentLayout === 'bottomOnly' 
+                                    ? 'Tela Cheia (Baixo)' 
+                                    : 'Tela Cheia'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleLayoutToggle('duplicated')}
+                            className={`rounded-lg border px-2 py-2.5 text-[11px] font-semibold transition ${['topDuplicated', 'bottomDuplicated'].includes(currentLayout) ? 'border-[#00adef] bg-[#00adef]/20 text-[#00adef]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                            disabled={isLoading}
+                        >
+                            {currentLayout === 'topDuplicated' 
+                                ? 'Mesma Câmera (Cima)' 
+                                : currentLayout === 'bottomDuplicated' 
+                                    ? 'Mesma Câmera (Baixo)' 
+                                    : 'Mesma Câmera'}
+                        </button>
                     </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-1">

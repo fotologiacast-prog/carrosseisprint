@@ -160,37 +160,135 @@ const App: React.FC = () => {
         }
     }, [activeCarouselId, carousels, selectedCarouselId]);
 
+    const getVideoForHalf = useCallback((layout: LayoutMode, half: SplitHalf): { file: File | null; ref: React.RefObject<HTMLVideoElement> } => {
+        if (layout === 'topDuplicated' || layout === 'topOnly') {
+            return { file: topVideoFile, ref: topVideoRef };
+        }
+        if (layout === 'bottomDuplicated' || layout === 'bottomOnly') {
+            return { file: bottomVideoFile, ref: bottomVideoRef };
+        }
+        // split layout
+        if (half === 'top') {
+            return { file: topVideoFile, ref: topVideoRef };
+        } else {
+            return { file: bottomVideoFile, ref: bottomVideoRef };
+        }
+    }, [topVideoFile, bottomVideoFile]);
+
     const handleOpenSearch = useCallback((id: string, half: SplitHalf) => {
         setActiveSearchTarget({ id, half });
     }, []);
 
     const handleSelectFrameTimestamp = useCallback(async (idToUpdate: string, half: SplitHalf, timestamp: number) => {
-        if (half === 'top' && (!topVideoFile || !topVideoRef.current)) return;
-        if (half === 'bottom' && (!bottomVideoFile || !bottomVideoRef.current)) return;
+        const img = generatedImages.find(i => i.id === idToUpdate);
+        if (!img) return;
+
+        const layout = img.layoutMode || 'split';
+        const { file, ref } = getVideoForHalf(layout, half);
+        if (!file || !ref.current) return;
 
         setError(null);
         try {
-            if (half === 'top' && topVideoFile && topVideoRef.current) {
-                const topFrame = await captureFrame(topVideoFile, topVideoRef.current, timestamp);
-                setGeneratedImages(prev => prev.map(img => (img.id === idToUpdate ? {
-                    ...img,
-                    topFrame: topFrame.dataUrl,
-                    topTimestamp: topFrame.timestamp,
-                    finalImage: '',
-                } : img)));
-            } else if (half === 'bottom' && bottomVideoFile && bottomVideoRef.current) {
-                const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, timestamp);
-                setGeneratedImages(prev => prev.map(img => (img.id === idToUpdate ? {
-                    ...img,
-                    bottomFrame: bottomFrame.dataUrl,
-                    bottomTimestamp: bottomFrame.timestamp,
-                    finalImage: '',
-                } : img)));
-            }
+            const frame = await captureFrame(file, ref.current, timestamp);
+            setGeneratedImages(prev => prev.map(item => {
+                if (item.id === idToUpdate) {
+                    if (half === 'top') {
+                        return {
+                            ...item,
+                            topFrame: frame.dataUrl,
+                            topTimestamp: frame.timestamp,
+                            finalImage: '',
+                        };
+                    } else {
+                        return {
+                            ...item,
+                            bottomFrame: frame.dataUrl,
+                            bottomTimestamp: frame.timestamp,
+                            finalImage: '',
+                        };
+                    }
+                }
+                return item;
+            }));
         } catch (err: any) {
             setError(err.message || 'Falha ao atualizar o quadro com o frame selecionado.');
         }
-    }, [bottomVideoFile, captureFrame, setGeneratedImages, topVideoFile]);
+    }, [generatedImages, getVideoForHalf, captureFrame, setGeneratedImages]);
+
+    const handleLayoutChange = useCallback(async (idToUpdate: string, nextLayout: LayoutMode) => {
+        if (regeneratingTarget) return;
+
+        setError(null);
+        setRegeneratingTarget({ id: idToUpdate, half: 'top' });
+
+        try {
+            const img = generatedImages.find(i => i.id === idToUpdate);
+            if (!img) throw new Error('Imagem não encontrada.');
+
+            let updatedTopFrame = img.topFrame;
+            let updatedBottomFrame = img.bottomFrame;
+            let updatedTopTimestamp = img.topTimestamp;
+            let updatedBottomTimestamp = img.bottomTimestamp;
+
+            if (nextLayout === 'split') {
+                if (topVideoFile && topVideoRef.current) {
+                    const topFrame = await captureFrame(topVideoFile, topVideoRef.current, img.topTimestamp);
+                    updatedTopFrame = topFrame.dataUrl;
+                    updatedTopTimestamp = topFrame.timestamp;
+                }
+                if (bottomVideoFile && bottomVideoRef.current) {
+                    const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, img.bottomTimestamp);
+                    updatedBottomFrame = bottomFrame.dataUrl;
+                    updatedBottomTimestamp = bottomFrame.timestamp;
+                }
+            } else if (nextLayout === 'topOnly') {
+                if (topVideoFile && topVideoRef.current) {
+                    const topFrame = await captureFrame(topVideoFile, topVideoRef.current, img.topTimestamp);
+                    updatedTopFrame = topFrame.dataUrl;
+                    updatedTopTimestamp = topFrame.timestamp;
+                }
+            } else if (nextLayout === 'bottomOnly') {
+                if (bottomVideoFile && bottomVideoRef.current) {
+                    const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, img.bottomTimestamp);
+                    updatedBottomFrame = bottomFrame.dataUrl;
+                    updatedBottomTimestamp = bottomFrame.timestamp;
+                }
+            } else if (nextLayout === 'topDuplicated') {
+                if (topVideoFile && topVideoRef.current) {
+                    const topFrame = await captureFrame(topVideoFile, topVideoRef.current, img.topTimestamp);
+                    const bottomFrame = await captureFrame(topVideoFile, topVideoRef.current, img.bottomTimestamp);
+                    updatedTopFrame = topFrame.dataUrl;
+                    updatedTopTimestamp = topFrame.timestamp;
+                    updatedBottomFrame = bottomFrame.dataUrl;
+                    updatedBottomTimestamp = bottomFrame.timestamp;
+                }
+            } else if (nextLayout === 'bottomDuplicated') {
+                if (bottomVideoFile && bottomVideoRef.current) {
+                    const topFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, img.topTimestamp);
+                    const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, img.bottomTimestamp);
+                    updatedTopFrame = topFrame.dataUrl;
+                    updatedTopTimestamp = topFrame.timestamp;
+                    updatedBottomFrame = bottomFrame.dataUrl;
+                    updatedBottomTimestamp = bottomFrame.timestamp;
+                }
+            }
+
+            setGeneratedImages(prev => prev.map(item => (item.id === idToUpdate ? {
+                ...item,
+                layoutMode: nextLayout,
+                topFrame: updatedTopFrame,
+                bottomFrame: updatedBottomFrame,
+                topTimestamp: updatedTopTimestamp,
+                bottomTimestamp: updatedBottomTimestamp,
+                finalImage: '',
+            } : item)));
+
+        } catch (err: any) {
+            setError(err.message || 'Falha ao alterar o layout.');
+        } finally {
+            setRegeneratingTarget(null);
+        }
+    }, [generatedImages, topVideoFile, bottomVideoFile, captureFrame, regeneratingTarget, setGeneratedImages]);
 
     const resetGeneratedImages = () => {
         setGeneratedImages([]);
@@ -331,51 +429,51 @@ const App: React.FC = () => {
 
     const handleRegenerateHalf = useCallback(async (idToReplace: string, half: SplitHalf) => {
         if (regeneratingTarget) return;
-        if (half === 'top' && (!topVideoFile || !topVideoRef.current)) return;
-        if (half === 'bottom' && (!bottomVideoFile || !bottomVideoRef.current)) return;
+        const originalImage = generatedImages.find(img => img.id === idToReplace);
+        if (!originalImage) return;
+
+        const layout = originalImage.layoutMode || 'split';
+        const { file, ref } = getVideoForHalf(layout, half);
+        if (!file || !ref.current) return;
 
         setRegeneratingTarget({ id: idToReplace, half });
         setError(null);
 
         try {
-            const originalImage = generatedImages.find(img => img.id === idToReplace);
-            if (!originalImage) return;
+            const probe = await captureFrame(file, ref.current, 0);
+            const existingTimestamps = generatedImages
+                .filter(img => img.id !== idToReplace)
+                .map(img => half === 'top' ? img.topTimestamp : img.bottomTimestamp);
 
-            if (half === 'top' && topVideoFile && topVideoRef.current) {
-                const topProbe = await captureFrame(topVideoFile, topVideoRef.current, 0);
-                const topTimestamp = findNewTimestamp(
-                    topProbe.duration,
-                    generatedImages.filter(img => img.id !== idToReplace).map(img => img.topTimestamp)
-                );
-                const topFrame = await captureFrame(topVideoFile, topVideoRef.current, topTimestamp);
+            const randomTimestamp = findNewTimestamp(probe.duration, existingTimestamps);
+            const frame = await captureFrame(file, ref.current, randomTimestamp);
 
-                setGeneratedImages(prev => prev.map(img => (img.id === idToReplace ? {
-                    ...img,
-                    topFrame: topFrame.dataUrl,
-                    topTimestamp: topFrame.timestamp,
-                    finalImage: '',
-                } : img)));
-            } else if (half === 'bottom' && bottomVideoFile && bottomVideoRef.current) {
-                const bottomProbe = await captureFrame(bottomVideoFile, bottomVideoRef.current, 0);
-                const bottomTimestamp = findNewTimestamp(
-                    bottomProbe.duration,
-                    generatedImages.filter(img => img.id !== idToReplace).map(img => img.bottomTimestamp)
-                );
-                const bottomFrame = await captureFrame(bottomVideoFile, bottomVideoRef.current, bottomTimestamp);
-
-                setGeneratedImages(prev => prev.map(img => (img.id === idToReplace ? {
-                    ...img,
-                    bottomFrame: bottomFrame.dataUrl,
-                    bottomTimestamp: bottomFrame.timestamp,
-                    finalImage: '',
-                } : img)));
-            }
+            setGeneratedImages(prev => prev.map(img => {
+                if (img.id === idToReplace) {
+                    if (half === 'top') {
+                        return {
+                            ...img,
+                            topFrame: frame.dataUrl,
+                            topTimestamp: frame.timestamp,
+                            finalImage: '',
+                        };
+                    } else {
+                        return {
+                            ...img,
+                            bottomFrame: frame.dataUrl,
+                            bottomTimestamp: frame.timestamp,
+                            finalImage: '',
+                        };
+                    }
+                }
+                return img;
+            }));
         } catch (err: any) {
             setError(err.message || 'Falha ao regerar o quadro.');
         } finally {
             setRegeneratingTarget(null);
         }
-    }, [bottomVideoFile, captureFrame, generatedImages, regeneratingTarget, topVideoFile]);
+    }, [generatedImages, getVideoForHalf, captureFrame, regeneratingTarget, setGeneratedImages]);
 
     const handleDeleteCover = useCallback((idToDelete: string) => {
         setGeneratedImages(prev => prev.filter(img => img.id !== idToDelete));
@@ -456,6 +554,13 @@ const App: React.FC = () => {
             setIsZipping(false);
         }
     };
+
+    // Resolve search video file dynamically
+    const searchTargetImg = activeSearchTarget ? generatedImages.find(img => img.id === activeSearchTarget.id) : null;
+    const searchLayout = searchTargetImg?.layoutMode || 'split';
+    const searchVideoInfo = activeSearchTarget ? getVideoForHalf(searchLayout, activeSearchTarget.half) : null;
+    const searchVideoFile = searchVideoInfo?.file || null;
+    const searchVideoLabel = searchVideoFile === topVideoFile ? 'Cima' : 'Baixo';
 
     const canGenerate = (!!topVideoFile || !!bottomVideoFile) && !isProcessing && !regeneratingTarget && !isAddingCover;
 
@@ -673,6 +778,7 @@ const App: React.FC = () => {
                                                 regeneratingHalf={regeneratingTarget?.id === image.id ? regeneratingTarget.half : null}
                                                 onDelete={handleDeleteCover}
                                                 onOpenSearch={handleOpenSearch}
+                                                onLayoutChange={handleLayoutChange}
                                             />
                                         ))}
                                         <AddCoverCard 
@@ -695,14 +801,14 @@ const App: React.FC = () => {
                 <QuickFrameSearchModal
                     isOpen={!!activeSearchTarget}
                     onClose={() => setActiveSearchTarget(null)}
-                    videoFile={activeSearchTarget.half === 'top' ? topVideoFile : bottomVideoFile}
+                    videoFile={searchVideoFile}
                     currentTimestamp={
-                        generatedImages.find(img => img.id === activeSearchTarget.id)?.[
+                        searchTargetImg?.[
                             activeSearchTarget.half === 'top' ? 'topTimestamp' : 'bottomTimestamp'
                         ] || 0
                     }
                     onSelectTimestamp={(ts) => handleSelectFrameTimestamp(activeSearchTarget.id, activeSearchTarget.half, ts)}
-                    title={`Busca Rápida de Expressão - Câmera de ${activeSearchTarget.half === 'top' ? 'Cima' : 'Baixo'}`}
+                    title={`Busca Rápida de Expressão - Câmera de ${searchVideoLabel}`}
                 />
             )}
         </div>
