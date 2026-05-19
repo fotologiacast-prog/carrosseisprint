@@ -22,6 +22,7 @@ const App: React.FC = () => {
     const [topVideoFile, setTopVideoFile] = useState<File | null>(null);
     const [bottomVideoFile, setBottomVideoFile] = useState<File | null>(null);
     const [isProcessing, setIsProcessing] = useState<boolean>(false);
+    const [isUploadExpanded, setIsUploadExpanded] = useState<boolean>(false);
 
     // Suporte a múltiplos carrosséis
     const [carousels, setCarousels] = useState<Carousel[]>([
@@ -193,17 +194,19 @@ const App: React.FC = () => {
             setGeneratedImages(prev => prev.map(item => {
                 if (item.id === idToUpdate) {
                     if (half === 'top') {
+                        const topFrame = frame;
                         return {
                             ...item,
-                            topFrame: frame.dataUrl,
-                            topTimestamp: frame.timestamp,
+                            topFrame: topFrame.dataUrl,
+                            topTimestamp: topFrame.timestamp,
                             finalImage: '',
                         };
                     } else {
+                        const bottomFrame = frame;
                         return {
                             ...item,
-                            bottomFrame: frame.dataUrl,
-                            bottomTimestamp: frame.timestamp,
+                            bottomFrame: bottomFrame.dataUrl,
+                            bottomTimestamp: bottomFrame.timestamp,
                             finalImage: '',
                         };
                     }
@@ -370,6 +373,7 @@ const App: React.FC = () => {
             if (firstFrame) {
                 setGeneratedImages([{ ...firstFrame, title: 'Print 01' }]);
                 setSelectedCarouselId(activeCarouselId);
+                setIsUploadExpanded(false);
             }
         } catch (err: any) {
             console.error('Error extracting split frame:', err);
@@ -451,17 +455,19 @@ const App: React.FC = () => {
             setGeneratedImages(prev => prev.map(img => {
                 if (img.id === idToReplace) {
                     if (half === 'top') {
+                        const topFrame = frame;
                         return {
                             ...img,
-                            topFrame: frame.dataUrl,
-                            topTimestamp: frame.timestamp,
+                            topFrame: topFrame.dataUrl,
+                            topTimestamp: topFrame.timestamp,
                             finalImage: '',
                         };
                     } else {
+                        const bottomFrame = frame;
                         return {
                             ...img,
-                            bottomFrame: frame.dataUrl,
-                            bottomTimestamp: frame.timestamp,
+                            bottomFrame: bottomFrame.dataUrl,
+                            bottomTimestamp: bottomFrame.timestamp,
                             finalImage: '',
                         };
                     }
@@ -587,38 +593,93 @@ const App: React.FC = () => {
                         </p>
                     </div>
                 
-                    <div className="max-w-4xl mx-auto bg-black/30 backdrop-blur-xl rounded-2xl shadow-2xl p-6 mb-12 border border-white/10">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <FileUploader
-                                inputId="top-camera-file"
-                                label="Câmera de cima"
-                                onFileChange={(file) => {
-                                    setTopVideoFile(file);
-                                    resetGeneratedImages();
-                                }}
-                            />
-                            <FileUploader
-                                inputId="bottom-camera-file"
-                                label="Câmera de baixo"
-                                onFileChange={(file) => {
-                                    setBottomVideoFile(file);
-                                    resetGeneratedImages();
-                                }}
-                            />
-                        </div>
-                        <div className="mt-6 flex items-center justify-between gap-4 text-sm text-gray-400">
-                            <span>Texto padrão: tamanho 45, amarelo <span className="font-mono" style={{ color: DEFAULT_TEXT_COLOR }}>{DEFAULT_TEXT_COLOR}</span></span>
-                        </div>
-                        <Button 
-                            onClick={extractFrames} 
-                            disabled={!canGenerate}
-                            className="w-full mt-6"
-                        >
-                            {isProcessing ? 'Gerando...' : 'Gerar Split'}
-                        </Button>
+                    {(topVideoFile || bottomVideoFile) && !isUploadExpanded ? (
+                        /* Sleek, Premium Compact Header Banner */
+                        <div className="max-w-4xl mx-auto bg-black/40 backdrop-blur-2xl rounded-2xl shadow-xl p-4 mb-8 border border-white/10 flex flex-wrap items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 flex-wrap">
+                                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl text-xs text-gray-300">
+                                    <svg className="w-4 h-4 text-[#00adef]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                                    </svg>
+                                    <span>Câmera Cima: <strong className="text-white">{topVideoFile ? topVideoFile.name : 'Nenhuma'}</strong></span>
+                                </div>
+                                <div className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-xl text-xs text-gray-300">
+                                    <svg className="w-4 h-4 text-purple-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                                    </svg>
+                                    <span>Câmera Baixo: <strong className="text-white">{bottomVideoFile ? bottomVideoFile.name : 'Nenhuma'}</strong></span>
+                                </div>
+                            </div>
 
-                        {/* Abas removidas daqui conforme instrução para manter apenas as câmeras e o botão Gerar Split no container superior */}
-                    </div>
+                            <div className="flex items-center gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsUploadExpanded(true)}
+                                    className="px-3.5 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold rounded-xl text-gray-300 transition duration-300 flex items-center gap-1.5"
+                                >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" />
+                                    </svg>
+                                    Gerenciar Vídeos
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={extractFrames}
+                                    disabled={!canGenerate}
+                                    className="px-5 py-2 bg-gradient-to-r from-[#00adef] to-[#0077b6] hover:from-[#00adef]/90 hover:to-[#0077b6]/90 disabled:opacity-50 text-xs font-semibold rounded-xl text-white shadow-lg shadow-[#00adef]/10 transition duration-300 flex items-center gap-1.5"
+                                >
+                                    {isProcessing ? 'Gerando...' : 'Gerar Split'}
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        /* Expanded / Initial File Uploader block */
+                        <div className="max-w-4xl mx-auto bg-black/30 backdrop-blur-xl rounded-2xl shadow-2xl p-6 mb-12 border border-white/10">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <FileUploader
+                                    inputId="top-camera-file"
+                                    label="Câmera de cima"
+                                    onFileChange={(file) => {
+                                        setTopVideoFile(file);
+                                        resetGeneratedImages();
+                                    }}
+                                />
+                                <FileUploader
+                                    inputId="bottom-camera-file"
+                                    label="Câmera de baixo"
+                                    onFileChange={(file) => {
+                                        setBottomVideoFile(file);
+                                        resetGeneratedImages();
+                                    }}
+                                />
+                            </div>
+                            <div className="mt-6 flex items-center justify-between gap-4 text-sm text-gray-400">
+                                <span>Texto padrão: tamanho 45, amarelo <span className="font-mono" style={{ color: DEFAULT_TEXT_COLOR }}>{DEFAULT_TEXT_COLOR}</span></span>
+                            </div>
+                            <Button 
+                                onClick={extractFrames} 
+                                disabled={!canGenerate}
+                                className="w-full mt-6"
+                            >
+                                {isProcessing ? 'Gerando...' : 'Gerar Split'}
+                            </Button>
+
+                            {(topVideoFile || bottomVideoFile) && (
+                                <div className="mt-4 flex justify-end">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsUploadExpanded(false)}
+                                        className="px-3.5 py-1.5 text-xs text-gray-400 hover:text-white transition duration-300 flex items-center gap-1"
+                                    >
+                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 15.75l7.5-7.5 7.5 7.5" />
+                                        </svg>
+                                        Recolher
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
                     
                     {error && (
                         <div className="text-center my-8 p-4 bg-red-500/20 text-red-400 border border-red-500/50 rounded-lg">
