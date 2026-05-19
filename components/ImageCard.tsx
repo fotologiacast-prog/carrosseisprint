@@ -416,11 +416,11 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         const currentLayout = image.layoutMode || 'split';
 
         let dragHalf: SplitHalf = 'top';
-        if (currentLayout === 'split') {
+        if (['split', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout)) {
             dragHalf = clickY < rect.height / 2 ? 'top' : 'bottom';
-        } else if (['topOnly', 'topDuplicated'].includes(currentLayout)) {
+        } else if (currentLayout === 'topOnly') {
             dragHalf = 'top';
-        } else if (['bottomOnly', 'bottomDuplicated'].includes(currentLayout)) {
+        } else if (currentLayout === 'bottomOnly') {
             dragHalf = 'bottom';
         }
 
@@ -471,9 +471,9 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
 
     const isLoading = !!regeneratingHalf;
     const currentLayout = image.layoutMode || 'split';
-    const showTopControls = !!image.topFrame && ['split', 'topOnly', 'topDuplicated'].includes(currentLayout);
-    const showBottomControlsInTopRight = !!image.bottomFrame && ['bottomOnly', 'bottomDuplicated'].includes(currentLayout);
-    const showBottomControlsInMiddle = !!image.bottomFrame && currentLayout === 'split';
+    const showTopControls = !!image.topFrame && ['split', 'topOnly', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout);
+    const showBottomControlsInTopRight = !!image.bottomFrame && currentLayout === 'bottomOnly';
+    const showBottomControlsInMiddle = !!image.bottomFrame && ['split', 'topDuplicated', 'bottomDuplicated'].includes(currentLayout);
 
     return (
         <div className="bg-black/40 backdrop-blur-2xl rounded-2xl overflow-hidden shadow-2xl border border-white/10 flex flex-col">
