@@ -164,17 +164,21 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         ctx.drawImage(sourceImage, sx, sy, sWidth, sHeight, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
     };
 
-    const drawCaption = (ctx: CanvasRenderingContext2D) => {
-        if (!image.text.trim()) return;
+    const drawSingleCaption = (
+        ctx: CanvasRenderingContext2D,
+        text: string,
+        yOffset: number
+    ) => {
+        if (!text.trim()) return;
 
         const captionStyle = { fontSize: 45, color: CAPTION_YELLOW };
         const canvas = ctx.canvas;
         const fontSize = captionStyle.fontSize;
         const textMaxWidth = canvas.width * 0.76;
-        const halfTop = image.textPosition === 'top' ? 0 : HALF_HEIGHT;
+        const halfTop = yOffset;
         const halfBottom = halfTop + HALF_HEIGHT;
         const bottomPadding = HALF_HEIGHT * 0.12;
-        const { lines } = wrapText(ctx, image.text, textMaxWidth, fontSize, 3);
+        const { lines } = wrapText(ctx, text, textMaxWidth, fontSize, 3);
         const lineHeight = fontSize * 1.16;
         const textBlockHeight = lines.length * lineHeight;
         const textStartY = halfBottom - bottomPadding - textBlockHeight + (lineHeight / 2);
@@ -187,7 +191,6 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         ctx.fillStyle = bottomTextGradient;
         ctx.fillRect(0, overlayTop, OUTPUT_WIDTH, halfBottom - overlayTop);
 
-        const highlights = image.highlightedWords || [];
         const normalFont = `600 ${fontSize}px Sora, sans-serif`;
         const strokeWidth = 3;
 
@@ -217,6 +220,24 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                 currentX += wordWidths[wordIndex] + spaceWidth;
             });
         });
+    };
+
+    const drawCaption = (ctx: CanvasRenderingContext2D) => {
+        const textPosition = image.textPosition || 'bottom';
+
+        if (textPosition === 'top' || textPosition === 'both') {
+            const topText = image.text || '';
+            if (topText.trim()) {
+                drawSingleCaption(ctx, topText, 0);
+            }
+        }
+
+        if (textPosition === 'bottom' || textPosition === 'both') {
+            const bottomText = textPosition === 'both' ? (image.bottomText || '') : (image.text || '');
+            if (bottomText.trim()) {
+                drawSingleCaption(ctx, bottomText, HALF_HEIGHT);
+            }
+        }
     };
 
     const drawImageWithText = useCallback((commitFinal: boolean, topCropX: number, bottomCropX: number) => {
@@ -268,7 +289,7 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
             setFinalImageSrc(newFinalImage);
             onUpdate(image.id, 'finalImage', newFinalImage);
         }
-    }, [image.id, image.text, image.textPosition, image.highlightedWords, image.layoutMode, onUpdate]);
+    }, [image.id, image.text, image.bottomText, image.textPosition, image.highlightedWords, image.layoutMode, onUpdate]);
 
     useEffect(() => {
         let topLoaded = false;
@@ -316,7 +337,7 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
 
     useEffect(() => {
         drawImageWithText(true, image.topCropPositionX, image.bottomCropPositionX);
-    }, [drawImageWithText, image.fontSize, image.text, image.textPosition, image.highlightedWords, image.topCropPositionX, image.bottomCropPositionX, image.layoutMode]);
+    }, [drawImageWithText, image.fontSize, image.text, image.bottomText, image.textPosition, image.highlightedWords, image.topCropPositionX, image.bottomCropPositionX, image.layoutMode]);
 
     const handleDownload = () => {
         const link = document.createElement('a');
@@ -594,22 +615,49 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                     placeholder="Digite o título do print..."
                     disabled={isLoading}
                 />
-                <textarea
-                    ref={textareaRef}
-                    onMouseUp={handleHighlight}
-                    onTouchEnd={handleHighlight}
-                    placeholder="Texto da fala..."
-                    value={image.text}
-                    onChange={(e) => {
-                        if (image.highlightedWords && image.highlightedWords.length > 0) {
-                            onUpdate(image.id, 'highlightedWords', []);
-                        }
-                        onUpdate(image.id, 'text', e.target.value)
-                    }}
-                    className="w-full bg-black/30 text-white rounded-2xl p-2 border border-white/10 focus:outline-none focus:ring-2 focus:ring-[#00adef] transition font-mono"
-                    rows={3}
-                    disabled={isLoading}
-                />
+                {image.textPosition === 'both' ? (
+                    <div className="flex flex-col space-y-3">
+                        <div className="space-y-1">
+                            <label className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider">Fala de Cima</label>
+                            <textarea
+                                placeholder="Texto da fala de cima..."
+                                value={image.text}
+                                onChange={(e) => onUpdate(image.id, 'text', e.target.value)}
+                                className="w-full bg-black/30 text-white rounded-xl p-2 border border-white/10 focus:outline-none focus:ring-2 focus:ring-[#00adef] transition font-mono text-sm"
+                                rows={2}
+                                disabled={isLoading}
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <label className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider">Fala de Baixo</label>
+                            <textarea
+                                placeholder="Texto da fala de baixo..."
+                                value={image.bottomText || ''}
+                                onChange={(e) => onUpdate(image.id, 'bottomText', e.target.value)}
+                                className="w-full bg-black/30 text-white rounded-xl p-2 border border-white/10 focus:outline-none focus:ring-2 focus:ring-[#00adef] transition font-mono text-sm"
+                                rows={2}
+                                disabled={isLoading}
+                            />
+                        </div>
+                    </div>
+                ) : (
+                    <textarea
+                        ref={textareaRef}
+                        onMouseUp={handleHighlight}
+                        onTouchEnd={handleHighlight}
+                        placeholder={image.textPosition === 'top' ? "Texto da fala de cima..." : "Texto da fala de baixo..."}
+                        value={image.text}
+                        onChange={(e) => {
+                            if (image.highlightedWords && image.highlightedWords.length > 0) {
+                                onUpdate(image.id, 'highlightedWords', []);
+                            }
+                            onUpdate(image.id, 'text', e.target.value)
+                        }}
+                        className="w-full bg-black/30 text-white rounded-2xl p-2 border border-white/10 focus:outline-none focus:ring-2 focus:ring-[#00adef] transition font-mono"
+                        rows={3}
+                        disabled={isLoading}
+                    />
+                )}
                 <div className="space-y-1.5">
                     <label className="text-[10px] text-gray-400 font-semibold uppercase tracking-wider">Layout do Print</label>
                     <div className={`grid gap-2 ${image.topFrame && image.bottomFrame ? 'grid-cols-3' : 'grid-cols-2'}`}>
@@ -649,22 +697,30 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                         </button>
                     </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-3 gap-2 pt-1">
                     <button
                         type="button"
                         onClick={() => onUpdate(image.id, 'textPosition', 'top')}
-                        className={`rounded-lg border px-3 py-2 text-sm font-semibold transition ${image.textPosition === 'top' ? 'border-[#ffd84d] bg-[#ffd84d]/20 text-[#ffd84d]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                        className={`rounded-lg border py-2 text-center text-[10px] sm:text-xs font-semibold transition ${image.textPosition === 'top' ? 'border-[#ffd84d] bg-[#ffd84d]/20 text-[#ffd84d]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
                         disabled={isLoading}
                     >
-                        Fala em cima
+                        Fala Cima
                     </button>
                     <button
                         type="button"
                         onClick={() => onUpdate(image.id, 'textPosition', 'bottom')}
-                        className={`rounded-lg border px-3 py-2 text-sm font-semibold transition ${image.textPosition === 'bottom' ? 'border-[#ffd84d] bg-[#ffd84d]/20 text-[#ffd84d]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                        className={`rounded-lg border py-2 text-center text-[10px] sm:text-xs font-semibold transition ${image.textPosition === 'bottom' ? 'border-[#ffd84d] bg-[#ffd84d]/20 text-[#ffd84d]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
                         disabled={isLoading}
                     >
-                        Fala embaixo
+                        Fala Baixo
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onUpdate(image.id, 'textPosition', 'both')}
+                        className={`rounded-lg border py-2 text-center text-[10px] sm:text-xs font-semibold transition ${image.textPosition === 'both' ? 'border-[#ffd84d] bg-[#ffd84d]/20 text-[#ffd84d]' : 'border-white/10 bg-black/30 text-gray-300 hover:bg-black/40'}`}
+                        disabled={isLoading}
+                    >
+                        Ambas Falas
                     </button>
                 </div>
                 {/* Botões de trocar cima/baixo removidos daqui e colocados sobre a imagem */}

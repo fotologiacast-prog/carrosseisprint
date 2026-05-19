@@ -6,11 +6,12 @@ export interface GeneratedImage {
   bottomFrame: string;
   finalImage: string;
   text: string;
+  bottomText?: string;
   highlightedWords: string[];
   fontSize: number;
   topCropPositionX: number;
   bottomCropPositionX: number;
-  textPosition: 'top' | 'bottom';
+  textPosition: 'top' | 'bottom' | 'both';
   topTimestamp: number;
   bottomTimestamp: number;
   title: string;
