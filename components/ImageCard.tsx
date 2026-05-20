@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { GeneratedImage, LayoutMode } from '../types';
-import { DownloadIcon, RefreshIcon, DeleteIcon, SearchIcon } from './Icons';
+import { DownloadIcon, RefreshIcon, DeleteIcon, SearchIcon, SwapIcon } from './Icons';
 
 const OUTPUT_WIDTH = 1080;
 const OUTPUT_HEIGHT = 1350;
@@ -9,7 +9,11 @@ const CAPTION_YELLOW = '#ffd84d';
 
 interface ImageCardProps {
     image: GeneratedImage;
-    onUpdate: (id: string, field: keyof Omit<GeneratedImage, 'id'>, value: any) => void;
+    onUpdate: (
+        id: string,
+        fieldOrObj: keyof Omit<GeneratedImage, 'id'> | Partial<Omit<GeneratedImage, 'id'>>,
+        value?: any
+    ) => void;
     onRegenerateHalf: (id: string, half: SplitHalf) => void;
     regeneratingHalf: SplitHalf | null;
     onDelete: (id: string) => void;
@@ -192,7 +196,7 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         ctx.fillRect(0, overlayTop, OUTPUT_WIDTH, halfBottom - overlayTop);
 
         const normalFont = `600 ${fontSize}px Sora, sans-serif`;
-        const strokeWidth = 3;
+        const strokeWidth = 5;
 
         ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
@@ -213,7 +217,7 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
             words.forEach((word, wordIndex) => {
                 ctx.font = normalFont;
                 ctx.lineWidth = strokeWidth;
-                ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
                 ctx.fillStyle = captionStyle.color;
                 ctx.strokeText(word, currentX, lineY);
                 ctx.fillText(word, currentX, lineY);
@@ -353,6 +357,40 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
         if (window.confirm('Tem certeza que deseja excluir este print? Esta ação não pode ser desfeita.')) {
             onDelete(image.id);
         }
+    };
+
+    const handleInvert = () => {
+        const currentLayout = image.layoutMode || 'split';
+        
+        let nextLayout = currentLayout;
+        if (currentLayout === 'topOnly') nextLayout = 'bottomOnly';
+        else if (currentLayout === 'bottomOnly') nextLayout = 'topOnly';
+        else if (currentLayout === 'topDuplicated') nextLayout = 'bottomDuplicated';
+        else if (currentLayout === 'bottomDuplicated') nextLayout = 'topDuplicated';
+
+        let nextTextPosition = image.textPosition || 'bottom';
+        if (nextTextPosition === 'top') nextTextPosition = 'bottom';
+        else if (nextTextPosition === 'bottom') nextTextPosition = 'top';
+
+        let nextText = image.text;
+        let nextBottomText = image.bottomText;
+        if (image.textPosition === 'both') {
+            nextText = image.bottomText || '';
+            nextBottomText = image.text || '';
+        }
+
+        onUpdate(image.id, {
+            topFrame: image.bottomFrame,
+            bottomFrame: image.topFrame,
+            topCropPositionX: image.bottomCropPositionX,
+            bottomCropPositionX: image.topCropPositionX,
+            topTimestamp: image.bottomTimestamp,
+            bottomTimestamp: image.topTimestamp,
+            text: nextText,
+            bottomText: nextBottomText,
+            textPosition: nextTextPosition,
+            layoutMode: nextLayout,
+        });
     };
 
     const handleLayoutToggle = (type: 'split' | 'only' | 'duplicated') => {
@@ -522,6 +560,14 @@ export const ImageCard: React.FC<ImageCardProps> = ({ image, onUpdate, onRegener
                         className="bg-red-500/20 border-red-400/30 hover:bg-red-500/40"
                     >
                         <DeleteIcon className="w-5 h-5" />
+                    </ActionButton>
+                    <ActionButton
+                        onClick={handleInvert}
+                        disabled={isLoading}
+                        title="Inverter Posições (Subir/Descer)"
+                        className="bg-cyan-500/20 border-cyan-400/30 hover:bg-cyan-500/40"
+                    >
+                        <SwapIcon className="w-5 h-5" />
                     </ActionButton>
                     <ActionButton
                         onClick={handleDownload}

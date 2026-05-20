@@ -383,9 +383,22 @@ const App: React.FC = () => {
         }
     }, [activeCarouselId, bottomVideoFile, generateSplitFrame, setGeneratedImages, topVideoFile]);
 
-    const handleCardUpdate = useCallback((id: string, field: keyof Omit<GeneratedImage, 'id'>, value: any) => {
+    const handleCardUpdate = useCallback((
+        id: string,
+        fieldOrObj: keyof Omit<GeneratedImage, 'id'> | Partial<Omit<GeneratedImage, 'id'>>,
+        value?: any
+    ) => {
         setGeneratedImages(prevImages =>
-            prevImages.map(img => (img.id === id ? { ...img, [field]: value } : img))
+            prevImages.map(img => {
+                if (img.id === id) {
+                    if (typeof fieldOrObj === 'object') {
+                        return { ...img, ...fieldOrObj };
+                    } else {
+                        return { ...img, [fieldOrObj as string]: value };
+                    }
+                }
+                return img;
+            })
         );
     }, []);
 
