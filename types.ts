@@ -23,3 +23,12 @@ export interface Carousel {
   name: string;
   images: GeneratedImage[];
 }
+
+export interface CarouselProject {
+  projectType: 'podcast-carousel-project';
+  version: number;
+  exportedAt: string;
+  activeCarouselId: string;
+  selectedCarouselId: string | null;
+  carousels: Carousel[];
+}

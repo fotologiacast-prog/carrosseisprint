@@ -116,4 +116,19 @@ describe('podcast carousel output markers', () => {
     assert.match(imageCard, /onRegenerateHalf\(image\.id, 'bottom'\)/);
     assert.match(imageCard, /regeneratingHalf/);
   });
+
+  it('exports and imports editable JSON projects with carousel state', () => {
+    const app = readSource('App.tsx');
+    const types = readSource('types.ts');
+
+    assert.match(types, /interface CarouselProject/);
+    assert.match(types, /projectType:\s*'podcast-carousel-project'/);
+    assert.match(app, /createProjectPayload/);
+    assert.match(app, /handleProjectUpload/);
+    assert.match(app, /normalizeImportedImage/);
+    assert.match(app, /accept="application\/json,\.json"/);
+    assert.match(app, /projeto-carrossel-podcast\.json/);
+    assert.match(app, /projeto-todos-os-carrosseis\.json/);
+    assert.match(app, /Subir Projeto JSON/);
+  });
 });

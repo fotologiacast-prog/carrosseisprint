@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
-import type { GeneratedImage, Carousel, LayoutMode } from './types';
+import type { GeneratedImage, Carousel, LayoutMode, CarouselProject } from './types';
 import { FileUploader } from './components/FileUploader';
 import { ImageCard } from './components/ImageCard';
 import { Button } from './components/Button';
@@ -17,6 +17,79 @@ type CapturedFrame = {
 type SplitHalf = 'top' | 'bottom';
 
 const DEFAULT_TEXT_COLOR = '#ffd84d';
+const PROJECT_TYPE: CarouselProject['projectType'] = 'podcast-carousel-project';
+const PROJECT_VERSION = 1;
+
+const sanitizeFileName = (value: string, fallback: string) => {
+    const sanitized = value.trim().replace(/[\s\W]+/g, '_');
+    return sanitized || fallback;
+};
+
+const clampPercent = (value: unknown, fallback: number) => {
+    return typeof value === 'number' && Number.isFinite(value)
+        ? Math.min(100, Math.max(0, value))
+        : fallback;
+};
+
+const isLayoutMode = (value: unknown): value is LayoutMode => (
+    value === 'split' ||
+    value === 'topOnly' ||
+    value === 'bottomOnly' ||
+    value === 'topDuplicated' ||
+    value === 'bottomDuplicated'
+);
+
+const isTextPosition = (value: unknown): value is GeneratedImage['textPosition'] => (
+    value === 'top' || value === 'bottom' || value === 'both'
+);
+
+const inferLayoutMode = (topFrame: string, bottomFrame: string): LayoutMode => {
+    if (topFrame && bottomFrame) return 'split';
+    if (topFrame) return 'topOnly';
+    return 'bottomOnly';
+};
+
+const normalizeImportedImage = (image: any, index: number): GeneratedImage | null => {
+    if (!image || typeof image !== 'object') return null;
+
+    const topFrame = typeof image.topFrame === 'string' ? image.topFrame : '';
+    const bottomFrame = typeof image.bottomFrame === 'string' ? image.bottomFrame : '';
+    if (!topFrame && !bottomFrame) return null;
+
+    return {
+        id: typeof image.id === 'string' && image.id ? image.id : `imported-${Date.now()}-${index}`,
+        topFrame,
+        bottomFrame,
+        finalImage: typeof image.finalImage === 'string' ? image.finalImage : '',
+        text: typeof image.text === 'string' ? image.text : '',
+        bottomText: typeof image.bottomText === 'string' ? image.bottomText : undefined,
+        highlightedWords: Array.isArray(image.highlightedWords)
+            ? image.highlightedWords.filter((word: unknown): word is string => typeof word === 'string')
+            : [],
+        fontSize: typeof image.fontSize === 'number' && Number.isFinite(image.fontSize) ? image.fontSize : 45,
+        topCropPositionX: clampPercent(image.topCropPositionX, 50),
+        bottomCropPositionX: clampPercent(image.bottomCropPositionX, 50),
+        textPosition: isTextPosition(image.textPosition) ? image.textPosition : 'bottom',
+        topTimestamp: typeof image.topTimestamp === 'number' && Number.isFinite(image.topTimestamp) ? image.topTimestamp : 0,
+        bottomTimestamp: typeof image.bottomTimestamp === 'number' && Number.isFinite(image.bottomTimestamp) ? image.bottomTimestamp : 0,
+        title: typeof image.title === 'string' && image.title.trim() ? image.title : `Print ${String(index + 1).padStart(2, '0')}`,
+        layoutMode: isLayoutMode(image.layoutMode) ? image.layoutMode : inferLayoutMode(topFrame, bottomFrame),
+    };
+};
+
+const normalizeImportedCarousel = (carousel: any, index: number): Carousel => {
+    const images = Array.isArray(carousel?.images)
+        ? carousel.images
+            .map((image: unknown, imageIndex: number) => normalizeImportedImage(image, imageIndex))
+            .filter((image: GeneratedImage | null): image is GeneratedImage => Boolean(image))
+        : [];
+
+    return {
+        id: typeof carousel?.id === 'string' && carousel.id ? carousel.id : `imported-carousel-${Date.now()}-${index}`,
+        name: typeof carousel?.name === 'string' && carousel.name.trim() ? carousel.name : `Carrossel ${index + 1}`,
+        images,
+    };
+};
 
 const App: React.FC = () => {
     const [topVideoFile, setTopVideoFile] = useState<File | null>(null);
@@ -44,6 +117,77 @@ const App: React.FC = () => {
     // Carrossel ativo e imagens derivadas
     const activeCarousel = carousels.find(c => c.id === activeCarouselId) || carousels[0];
     const generatedImages = activeCarousel.images;
+
+    const createProjectPayload = useCallback((
+        targetCarousels = carousels,
+        targetActiveCarouselId = activeCarouselId,
+        targetSelectedCarouselId = selectedCarouselId,
+    ): CarouselProject => ({
+        projectType: PROJECT_TYPE,
+        version: PROJECT_VERSION,
+        exportedAt: new Date().toISOString(),
+        activeCarouselId: targetActiveCarouselId,
+        selectedCarouselId: targetSelectedCarouselId,
+        carousels: targetCarousels,
+    }), [activeCarouselId, carousels, selectedCarouselId]);
+
+    const downloadProjectJson = useCallback((project: CarouselProject, fileName: string) => {
+        const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(link.href);
+    }, []);
+
+    const handleDownloadProject = useCallback((scope: 'active' | 'all' = 'all') => {
+        const project = scope === 'active'
+            ? createProjectPayload([activeCarousel], activeCarousel.id, activeCarousel.id)
+            : createProjectPayload();
+        const baseName = scope === 'active'
+            ? sanitizeFileName(activeCarousel.name, 'carrossel')
+            : 'todos-os-carrosseis';
+
+        downloadProjectJson(project, `${baseName}-projeto.json`);
+    }, [activeCarousel, createProjectPayload, downloadProjectJson]);
+
+    const handleProjectUpload = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+
+        setError(null);
+
+        try {
+            const parsed = JSON.parse(await file.text());
+            if (parsed?.projectType !== PROJECT_TYPE || !Array.isArray(parsed.carousels)) {
+                throw new Error('Arquivo de projeto inválido.');
+            }
+
+            const importedCarousels = parsed.carousels.map(normalizeImportedCarousel);
+            const nextCarousels = importedCarousels.length > 0
+                ? importedCarousels
+                : [{ id: 'default', name: 'Carrossel 1', images: [] }];
+            const importedActiveId = typeof parsed.activeCarouselId === 'string'
+                && nextCarousels.some(carousel => carousel.id === parsed.activeCarouselId)
+                    ? parsed.activeCarouselId
+                    : nextCarousels[0].id;
+            const importedSelectedId = typeof parsed.selectedCarouselId === 'string'
+                && nextCarousels.some(carousel => carousel.id === parsed.selectedCarouselId)
+                    ? parsed.selectedCarouselId
+                    : importedActiveId;
+
+            setCarousels(nextCarousels);
+            setActiveCarouselId(importedActiveId);
+            setSelectedCarouselId(importedSelectedId);
+            setIsUploadExpanded(false);
+        } catch (err) {
+            console.error('Error importing project:', err);
+            setError('Não foi possível importar o projeto JSON. Confira se o arquivo foi baixado por este gerador.');
+        }
+    }, []);
 
     // Setter compatível para as imagens do carrossel ativo
     const setGeneratedImages = useCallback((
@@ -186,7 +330,10 @@ const App: React.FC = () => {
 
         const layout = img.layoutMode || 'split';
         const { file, ref } = getVideoForHalf(layout, half);
-        if (!file || !ref.current) return;
+        if (!file || !ref.current) {
+            setError('Para buscar outro frame, envie o vídeo correspondente primeiro.');
+            return;
+        }
 
         setError(null);
         try {
@@ -451,7 +598,10 @@ const App: React.FC = () => {
 
         const layout = originalImage.layoutMode || 'split';
         const { file, ref } = getVideoForHalf(layout, half);
-        if (!file || !ref.current) return;
+        if (!file || !ref.current) {
+            setError('Para trocar esse print, envie o vídeo correspondente primeiro. O projeto JSON mantém a edição, mas não inclui os vídeos originais.');
+            return;
+        }
 
         setRegeneratingTarget({ id: idToReplace, half });
         setError(null);
@@ -506,19 +656,21 @@ const App: React.FC = () => {
 
         try {
             const zip = new JSZip();
+            const project = createProjectPayload([activeCarousel], activeCarousel.id, activeCarousel.id);
+            zip.file('projeto-carrossel-podcast.json', JSON.stringify(project, null, 2));
 
             for (let i = 0; i < generatedImages.length; i++) {
                 const image = generatedImages[i];
                 const response = await fetch(image.finalImage);
                 const blob = await response.blob();
-                const sanitizedTitle = image.title.replace(/[\s\W]+/g, '_') || `print_${i + 1}`;
+                const sanitizedTitle = sanitizeFileName(image.title, `print_${i + 1}`);
                 zip.file(`${sanitizedTitle}.jpg`, blob);
             }
 
             const zipBlob = await zip.generateAsync({ type: 'blob' });
             const link = document.createElement('a');
             link.href = URL.createObjectURL(zipBlob);
-            const zipName = `${activeCarousel.name.trim().replace(/[\s\W]+/g, '_') || 'carrossel'}.zip`;
+            const zipName = `${sanitizeFileName(activeCarousel.name, 'carrossel')}.zip`;
             link.download = zipName;
             document.body.appendChild(link);
             link.click();
@@ -541,11 +693,12 @@ const App: React.FC = () => {
 
         try {
             const zip = new JSZip();
+            zip.file('projeto-todos-os-carrosseis.json', JSON.stringify(createProjectPayload(), null, 2));
 
             for (const carousel of carousels) {
                 if (carousel.images.length === 0) continue;
                 
-                const folderName = carousel.name.trim().replace(/[\s\W]+/g, '_') || `carrossel_${carousel.id}`;
+                const folderName = sanitizeFileName(carousel.name, `carrossel_${carousel.id}`);
                 const folder = zip.folder(folderName);
                 if (!folder) continue;
 
@@ -553,7 +706,7 @@ const App: React.FC = () => {
                     const image = carousel.images[i];
                     const response = await fetch(image.finalImage);
                     const blob = await response.blob();
-                    const sanitizedTitle = image.title.replace(/[\s\W]+/g, '_') || `print_${i + 1}`;
+                    const sanitizedTitle = sanitizeFileName(image.title, `print_${i + 1}`);
                     folder.file(`${sanitizedTitle}.jpg`, blob);
                 }
             }
@@ -581,6 +734,7 @@ const App: React.FC = () => {
     const searchVideoFile = searchVideoInfo?.file || null;
     const searchVideoLabel = searchVideoFile === topVideoFile ? 'Cima' : 'Baixo';
 
+    const hasProjectImages = carousels.some(c => c.images.length > 0);
     const canGenerate = (!!topVideoFile || !!bottomVideoFile) && !isProcessing && !regeneratingTarget && !isAddingCover;
     const showCompact = ((topVideoFile && bottomVideoFile) || ((topVideoFile || bottomVideoFile) && generatedImages.length > 0)) && !isUploadExpanded;
 
@@ -636,6 +790,13 @@ const App: React.FC = () => {
                                     }
                                 }}
                             />
+                            <input
+                                id="compact-project-file"
+                                type="file"
+                                accept="application/json,.json"
+                                className="hidden"
+                                onChange={handleProjectUpload}
+                            />
                             <div className="flex items-center gap-3 flex-wrap w-full justify-center">
                                 <label
                                     htmlFor="compact-top-file"
@@ -656,6 +817,15 @@ const App: React.FC = () => {
                                     </svg>
                                     <span>Câmera Baixo: <strong className="text-white font-semibold">{bottomVideoFile ? bottomVideoFile.name : 'Nenhuma'}</strong></span>
                                     <span className="text-[10px] text-gray-400 bg-white/5 border border-white/5 px-2 py-0.5 rounded-md hover:bg-white/10 hover:text-white transition">Clique para trocar</span>
+                                </label>
+                                <label
+                                    htmlFor="compact-project-file"
+                                    className="flex items-center gap-2 px-3.5 py-2 bg-[#ffd84d]/10 hover:bg-[#ffd84d]/15 hover:border-[#ffd84d]/30 border border-[#ffd84d]/20 rounded-xl text-xs text-[#ffd84d] cursor-pointer transition duration-300 hover:scale-[1.02] active:scale-[0.98] select-none shadow-inner"
+                                >
+                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 16.5V9.75m0 0l-3 3m3-3l3 3M4.5 19.5h15A1.5 1.5 0 0021 18V6a1.5 1.5 0 00-1.5-1.5h-15A1.5 1.5 0 003 6v12a1.5 1.5 0 001.5 1.5z" />
+                                    </svg>
+                                    <span>Subir Projeto JSON</span>
                                 </label>
                             </div>
                         </div>
@@ -682,6 +852,35 @@ const App: React.FC = () => {
                             </div>
                             <div className="mt-6 flex items-center justify-between gap-4 text-sm text-gray-400">
                                 <span>Texto padrão: tamanho 45, amarelo <span className="font-mono" style={{ color: DEFAULT_TEXT_COLOR }}>{DEFAULT_TEXT_COLOR}</span></span>
+                            </div>
+                            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <label
+                                    htmlFor="project-json-file"
+                                    className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-[#ffd84d]/25 bg-[#ffd84d]/10 text-[#ffd84d] font-semibold text-sm cursor-pointer hover:bg-[#ffd84d]/15 transition"
+                                >
+                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 16.5V9.75m0 0l-3 3m3-3l3 3M4.5 19.5h15A1.5 1.5 0 0021 18V6a1.5 1.5 0 00-1.5-1.5h-15A1.5 1.5 0 003 6v12a1.5 1.5 0 001.5 1.5z" />
+                                    </svg>
+                                    Subir Projeto JSON
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => handleDownloadProject('all')}
+                                    disabled={!hasProjectImages}
+                                    className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-white/10 bg-white/5 text-gray-200 font-semibold text-sm hover:bg-white/10 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                                    </svg>
+                                    Baixar Projeto JSON
+                                </button>
+                                <input
+                                    id="project-json-file"
+                                    type="file"
+                                    accept="application/json,.json"
+                                    className="hidden"
+                                    onChange={handleProjectUpload}
+                                />
                             </div>
                             <Button 
                                 onClick={extractFrames} 
@@ -716,23 +915,35 @@ const App: React.FC = () => {
 
                     {isProcessing && <Loader />}
 
-                    {(topVideoFile || bottomVideoFile) && (
+                    {(topVideoFile || bottomVideoFile || hasProjectImages) && (
                         <div className="mt-12">
                             {selectedCarouselId === null ? (
                                 /* Visualizador em Grade dos Carrosséis */
                                 <div className="max-w-4xl mx-auto">
-                                    <div className="flex justify-between items-center mb-6">
+                                    <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
                                         <h2 className="text-2xl font-bold text-white">Seus Carrosséis</h2>
-                                        <button
-                                            onClick={handleDownloadAllCarousels}
-                                            disabled={isZipping || !carousels.some(c => c.images.length > 0)}
-                                            className="px-4 py-2 bg-[#00adef]/20 hover:bg-[#00adef]/30 border border-[#00adef]/40 text-[#00adef] font-semibold rounded-xl transition duration-300 text-sm disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-[#00adef]/5"
-                                        >
-                                            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-                                            </svg>
-                                            Baixar Todos (ZIP)
-                                        </button>
+                                        <div className="flex flex-wrap gap-3">
+                                            <button
+                                                onClick={handleDownloadAllCarousels}
+                                                disabled={isZipping || !carousels.some(c => c.images.length > 0)}
+                                                className="px-4 py-2 bg-[#00adef]/20 hover:bg-[#00adef]/30 border border-[#00adef]/40 text-[#00adef] font-semibold rounded-xl transition duration-300 text-sm disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-[#00adef]/5"
+                                            >
+                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                                                </svg>
+                                                Baixar Todos (ZIP)
+                                            </button>
+                                            <button
+                                                onClick={() => handleDownloadProject('all')}
+                                                disabled={!hasProjectImages}
+                                                className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-semibold rounded-xl transition duration-300 text-sm disabled:opacity-50 flex items-center gap-2"
+                                            >
+                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5A3.375 3.375 0 0010.125 2.25H8.25m.75 12l3 3m0 0l3-3m-3 3v-6m-6.75 9h13.5A2.25 2.25 0 0021 18V9.75a2.25 2.25 0 00-.659-1.591l-5.25-5.25A2.25 2.25 0 0013.5 2.25H5.25A2.25 2.25 0 003 4.5V18a2.25 2.25 0 005.25 2.25z" />
+                                                </svg>
+                                                Baixar Projeto
+                                            </button>
+                                        </div>
                                     </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
                                         {carousels.map(carousel => (
@@ -843,6 +1054,17 @@ const App: React.FC = () => {
                                             </div>
                                         </div>
                                         <div className="flex flex-wrap gap-3">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDownloadProject('active')}
+                                                disabled={generatedImages.length === 0}
+                                                className="px-4 py-2.5 font-semibold text-gray-200 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-sm shadow-md"
+                                            >
+                                                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5A3.375 3.375 0 0010.125 2.25H8.25m.75 12l3 3m0 0l3-3m-3 3v-6m-6.75 9h13.5A2.25 2.25 0 0021 18V9.75a2.25 2.25 0 00-.659-1.591l-5.25-5.25A2.25 2.25 0 0013.5 2.25H5.25A2.25 2.25 0 003 4.5V18a2.25 2.25 0 005.25 2.25z" />
+                                                </svg>
+                                                Baixar Projeto JSON
+                                            </button>
                                             <button 
                                                 onClick={handleDownloadAll} 
                                                 disabled={isZipping || isProcessing || !!regeneratingTarget || isAddingCover || generatedImages.length === 0}
